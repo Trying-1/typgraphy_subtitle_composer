@@ -1,0 +1,2810 @@
+const { ipcRenderer } = require('electron');
+const WaveSurfer = require('wavesurfer.js');
+const iro = require('@jaames/iro');
+
+let wavesurfer;
+let subtitles = [];
+let markers = [];
+let currentStartTime = null;
+let isVideo = false;
+let currentMediaPath = '';
+let isDraggingText = false;
+let isScalingText = false;
+let isRotatingText = false;
+let isResizingSidebar = false;
+let isSKeyPressed = false;
+let isRKeyPressed = false;
+let lastMouseY = 0;
+let lastMouseX = 0;
+let currentColorLayer = 'text'; // 'text', 'bg', 'shadow', or 'canvas'
+let globalCanvasColor = '#000000';
+let canvasScale = 1.0;
+let canvasOffsetX = 0;
+let canvasOffsetY = 0;
+let isPanningCanvas = false;
+let isSpacePressed = false;
+let currentBgImagePath = null;
+let currentBgPosX = 50;
+let currentBgPosY = 50;
+let backgrounds = []; // { id, start, end, path, x, y }
+let projectAssets = []; // Array of strings (paths)
+let undoStack = [];
+let redoStack = [];
+const MAX_HISTORY = 50;
+let selectedSubtitleIds = [];
+let selectedBackgroundId = null;
+let draggingAssetPath = null;
+
+// DOM Elements
+const loadVideoBtn = document.getElementById('load-video-btn');
+const loadAudioBtn = document.getElementById('load-audio-btn');
+const importSubtitlesBtn = document.getElementById('import-subtitles-btn');
+const exportSrtBtn = document.getElementById('export-srt-btn');
+const exportAssBtn = document.getElementById('export-ass-btn');
+const exportVideoBtn = document.getElementById('export-video-btn');
+const playPauseBtn = document.getElementById('play-pause-btn');
+const currentTimeEl = document.getElementById('current-time');
+const totalDurationEl = document.getElementById('total-duration');
+const zoomSlider = document.getElementById('zoom-slider');
+const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
+const clearMarkersBtn = document.getElementById('clear-markers-btn');
+const fontSelector = document.getElementById('font-selector');
+const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
+const clearSubtitlesBtn = document.getElementById('clear-subtitles-btn');
+const timelineContainer = document.getElementById('timeline-container');
+const timelineRuler = document.getElementById('timeline-ruler');
+const markerLayer = document.getElementById('marker-layer');
+const subtitleTrack = document.getElementById('subtitle-track');
+const subtitleTrackContainer = document.getElementById('subtitle-track-container');
+const timelineScrollWrapper = document.getElementById('timeline-scroll-wrapper');
+const subtitleList = document.getElementById('subtitle-list');
+const previewText = document.getElementById('preview-text');
+const subFontOverride = document.getElementById('sub-font-override');
+const mainVideo = document.getElementById('main-video');
+const videoContainer = document.getElementById('video-container');
+const subPropsPanel = document.getElementById('sub-props-panel');
+const subSizeInput = document.getElementById('sub-size');
+const subSizeSlider = document.getElementById('sub-size-slider');
+const subRotationInput = document.getElementById('sub-rotation');
+const subRotationSlider = document.getElementById('sub-rotation-slider');
+const resetRotationBtn = document.getElementById('reset-rotation-btn');
+const subPosXInput = document.getElementById('sub-pos-x');
+const subPosXSlider = document.getElementById('sub-pos-x-slider');
+const subPosYInput = document.getElementById('sub-pos-y');
+const subPosYSlider = document.getElementById('sub-pos-y-slider');
+const subShadowOffset = document.getElementById('sub-shadow-offset');
+const subShadowBlur = document.getElementById('sub-shadow-blur');
+const subWrapInput = document.getElementById('sub-wrap');
+const subWrapSlider = document.getElementById('sub-wrap-slider');
+const colorPalette = document.getElementById('color-palette');
+const sidebarResizer = document.getElementById('sidebar-resizer');
+const timelineResizer = document.getElementById('timeline-resizer');
+const timelinePane = document.getElementById('timeline-pane');
+const topRowPane = document.querySelector('.top-row-pane');
+const sidebarSection = document.querySelector('.mapped-timeline-section');
+const previewViewport = document.getElementById('preview-viewport');
+const canvasZoomInBtn = document.getElementById('canvas-zoom-in');
+const canvasZoomOutBtn = document.getElementById('canvas-zoom-out');
+const canvasZoomResetBtn = document.getElementById('canvas-zoom-reset');
+const canvasZoomValue = document.getElementById('canvas-zoom-value');
+const renderModal = document.getElementById('render-modal');
+const renderProgressBar = document.getElementById('render-progress-bar');
+const renderPercentage = document.getElementById('render-percentage');
+const renderStatus = document.getElementById('render-status');
+const renderTimeStat = document.getElementById('render-time-stat');
+const renderDetail = document.getElementById('render-detail');
+const closeRenderModalBtn = document.getElementById('close-render-modal-btn');
+const undoBtn = document.getElementById('undo-btn');
+const redoBtn = document.getElementById('redo-btn');
+const loadBgImageBtn = document.getElementById('load-bg-image-btn');
+const clearBgImageBtn = document.getElementById('clear-bg-image-btn');
+const backgroundTrack = document.getElementById('background-track');
+const backgroundTrackContainer = document.getElementById('background-track-container');
+const bgPosXSlider = document.getElementById('bg-pos-x');
+const newProjectBtn = document.getElementById('new-project-btn');
+const bgPosYSlider = document.getElementById('bg-pos-y');
+const bgPosControls = document.getElementById('bg-pos-controls');
+const assetsList = document.getElementById('assets-list');
+const assetDurInput = document.getElementById('asset-default-dur');
+const assetFillBtn = document.getElementById('asset-fill-timeline-btn');
+const assetAddPlayheadBtn = document.getElementById('asset-add-playhead-btn');
+const assetStatusEl = document.getElementById('asset-selection-status');
+const importOverwriteToggle = document.getElementById('import-overwrite-styles');
+let selectedAssetPath = null;
+const resourceAddAssetsBtn = document.getElementById('resource-add-assets-btn');
+const resourceAddColorInput = document.getElementById('resource-add-color-input');
+const resourceClearAssetsBtn = document.getElementById('resource-clear-assets-btn');
+const ghostBlock = document.getElementById('ghost-block');
+
+
+// Mouse Interaction Logic
+previewText.addEventListener('mousedown', (e) => {
+    pushToHistory(); // Snapshot before change
+    if (isSKeyPressed) {
+        isScalingText = true;
+        lastMouseY = e.clientY;
+    } else if (isRKeyPressed) {
+        isRotatingText = true;
+        lastMouseX = e.clientX;
+    } else {
+        isDraggingText = true;
+    }
+    e.preventDefault();
+});
+
+let isResizingTimeline = false;
+
+sidebarResizer.addEventListener('mousedown', (e) => {
+    isResizingSidebar = true;
+    sidebarResizer.classList.add('active');
+    document.body.style.cursor = 'col-resize';
+    e.preventDefault();
+});
+
+if (timelineResizer) {
+    timelineResizer.addEventListener('mousedown', (e) => {
+        isResizingTimeline = true;
+        timelineResizer.classList.add('active');
+        document.body.style.cursor = 'row-resize';
+        e.preventDefault();
+    });
+}
+
+document.addEventListener('mousemove', (e) => {
+    // 1. Sidebar Resizing
+    if (isResizingSidebar) {
+        const newWidth = e.clientX - 15; 
+        const clampedWidth = Math.max(250, Math.min(600, newWidth));
+        sidebarSection.style.width = `${clampedWidth}px`;
+        updateCanvasSize();
+        return;
+    }
+
+    // 1b. Timeline Resizing (Adjusting height of bottom pane)
+    if (isResizingTimeline) {
+        // App height minus cursor Y position gives us the new height from bottom
+        const appHeight = document.documentElement.clientHeight;
+        const newHeight = appHeight - e.clientY;
+        // Clamp it: min 150px, max 80% of window height
+        const clampedHeight = Math.max(150, Math.min(appHeight * 0.8, newHeight));
+        timelinePane.style.height = `${clampedHeight}px`;
+        updateCanvasSize(); // Ensure canvas scales if preview area shrinks
+        return;
+    }
+
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+
+    // 2. Text Scaling (S + Drag)
+    if (isScalingText && activeSub) {
+        const deltaY = lastMouseY - e.clientY; // Up = Bigger
+        lastMouseY = e.clientY;
+        
+        const currentSize = activeSub.fontSize || 32;
+        const newSize = Math.max(10, Math.min(300, currentSize + deltaY));
+        
+        activeSub.fontSize = newSize;
+        subSizeInput.value = Math.round(newSize);
+        subSizeSlider.value = Math.round(newSize);
+        updatePreview(time);
+        return;
+    }
+
+    // 3. Text Rotation (R + Drag)
+    if (isRotatingText && activeSub) {
+        const deltaX = e.clientX - lastMouseX; // Right = Clockwise
+        lastMouseX = e.clientX;
+        
+        const currentRot = activeSub.rotation || 0;
+        let newRot = currentRot + deltaX;
+        
+        // Wrap rotation between -180 and 180 for UI consistency
+        if (newRot > 180) newRot -= 360;
+        if (newRot < -180) newRot += 360;
+        
+        activeSub.rotation = newRot;
+        subRotationInput.value = Math.round(newRot);
+        subRotationSlider.value = Math.round(newRot);
+        updatePreview(time);
+        return;
+    }
+
+    // 4. Text Dragging
+    if (isDraggingText) {
+        const rect = videoContainer.getBoundingClientRect();
+        const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+        const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+
+        previewText.style.left = `${x}%`;
+        previewText.style.top = `${y}%`;
+        previewText.style.bottom = 'auto';
+        
+        if (activeSub) {
+            activeSub.x = x;
+            activeSub.y = y;
+            updatePreview(time);
+        }
+    }
+});
+
+document.addEventListener('mouseup', () => {
+    if (isResizingSidebar) {
+        isResizingSidebar = false;
+        sidebarResizer.classList.remove('active');
+        document.body.style.cursor = '';
+    }
+    if (isResizingTimeline) {
+        isResizingTimeline = false;
+        if (timelineResizer) timelineResizer.classList.remove('active');
+        document.body.style.cursor = '';
+    }
+    if (isDraggingText || isScalingText || isRotatingText || isPanningCanvas) {
+        isDraggingText = false;
+        isScalingText = false;
+        isRotatingText = false;
+        isPanningCanvas = false;
+        previewViewport.style.cursor = '';
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+// Canvas Zoom & Pan
+function syncCanvasTransform() {
+    videoContainer.style.transform = `translate(${canvasOffsetX}px, ${canvasOffsetY}px) scale(${canvasScale})`;
+    canvasZoomValue.textContent = Math.round(canvasScale * 100) + '%';
+}
+
+previewViewport.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? 0.9 : 1.1;
+        const newScale = Math.max(0.1, Math.min(10, canvasScale * delta));
+        canvasScale = newScale;
+        syncCanvasTransform();
+    }
+}, { passive: false });
+
+previewViewport.addEventListener('mousedown', (e) => {
+    if (e.button === 1 || isSpacePressed) { // Middle click or Space+Left
+        isPanningCanvas = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        previewViewport.style.cursor = 'grabbing';
+        e.preventDefault();
+    }
+});
+
+document.addEventListener('mousemove', (e) => {
+    if (isPanningCanvas) {
+        canvasOffsetX += e.clientX - lastMouseX;
+        canvasOffsetY += e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        syncCanvasTransform();
+    }
+});
+
+canvasZoomInBtn.onclick = () => { canvasScale = Math.min(10, canvasScale * 1.2); syncCanvasTransform(); };
+canvasZoomOutBtn.onclick = () => { canvasScale = Math.max(0.1, canvasScale / 1.2); syncCanvasTransform(); };
+canvasZoomResetBtn.onclick = () => { canvasScale = 1.0; canvasOffsetX = 0; canvasOffsetY = 0; syncCanvasTransform(); };
+
+// Initialize Wavesurfer
+function initWavesurfer() {
+    wavesurfer = WaveSurfer.create({
+        container: '#waveform',
+        waveColor: '#667eea',
+        progressColor: '#764ba2',
+        cursorColor: '#fff',
+        height: 40,
+        responsive: true,
+        normalize: true,
+        partialRender: true,
+        fillParent: false,
+        minPxPerSec: Number(zoomSlider.value)
+    });
+
+    wavesurfer.on('timeupdate', (time) => {
+        updateTime();
+        syncTrackScroll();
+        if (isVideo) {
+            // Update video if difference is significant or if video has stopped
+            if (Math.abs(mainVideo.currentTime - time) > 0.05) {
+                mainVideo.currentTime = time;
+            }
+        }
+    });
+    wavesurfer.on('seeking', (time) => {
+        if (isVideo) {
+            mainVideo.currentTime = time;
+        }
+        updateTime();
+        syncTrackScroll();
+    });
+    wavesurfer.on('interaction', (time) => {
+        if (isVideo) {
+            mainVideo.currentTime = time;
+        }
+    });
+    wavesurfer.on('ready', () => {
+        totalDurationEl.textContent = formatTime(wavesurfer.getDuration());
+        renderSubtitleTrack();
+        renderBackgroundTrack();
+        renderMarkers();
+        renderTimelineRuler();
+        updatePreview(0); // Show actual first frame/state immediately
+    });
+    wavesurfer.on('play', () => {
+        playPauseBtn.textContent = '⏸';
+        if (isVideo) {
+            // Force re-sync on play
+            mainVideo.currentTime = wavesurfer.getCurrentTime();
+            mainVideo.play();
+        }
+    });
+    wavesurfer.on('pause', () => {
+        playPauseBtn.textContent = '▶';
+        if (isVideo) {
+            mainVideo.pause();
+            mainVideo.currentTime = wavesurfer.getCurrentTime();
+        }
+    });
+    wavesurfer.on('scroll', (start, end) => {
+        syncTrackScroll();
+    });
+    wavesurfer.on('zoom', () => {
+        renderSubtitleTrack();
+        renderBackgroundTrack();
+        renderMarkers();
+        renderTimelineRuler();
+    });
+}
+
+function renderTimelineRuler() {
+    timelineRuler.innerHTML = '';
+    const duration = wavesurfer.getDuration();
+    if (!duration) return;
+
+    // Use the width of the waveform's internal scroll container
+    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
+    const width = waveformWrapper ? waveformWrapper.offsetWidth : timelineContainer.offsetWidth;
+    
+    // Apply the physically wide width to the internal layers, NOT the scroll-wrapper itself
+    const widthStr = `${width}px`;
+    timelineRuler.style.width = widthStr;
+    markerLayer.style.width = widthStr;
+    subtitleTrack.style.width = widthStr;
+    waveformContainer.style.width = widthStr;
+
+    // Calculate pxPerSec to determine interval
+    const pxPerSec = width / duration;
+    let interval = 1; 
+    if (pxPerSec < 20) interval = 5;
+    if (pxPerSec < 5) interval = 10;
+    if (pxPerSec > 100) interval = 0.5;
+    if (pxPerSec > 500) interval = 0.1;
+
+    for (let t = 0; t <= duration; t += interval) {
+        const tick = document.createElement('div');
+        tick.className = 'ruler-tick';
+        const left = (t / duration) * 100;
+        tick.style.left = `${left}%`;
+        
+        const label = document.createElement('div');
+        label.className = 'ruler-label';
+        label.textContent = formatTimeShort(t);
+        label.style.left = `${left}%`;
+        
+        timelineRuler.appendChild(tick);
+        timelineRuler.appendChild(label);
+    }
+}
+
+function formatTimeShort(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    const ms = Math.floor((seconds % 1) * 10);
+    if (mins > 0) {
+        return `${mins}:${secs.toString().padStart(2, '0')}.${ms}`;
+    }
+    return `${secs}.${ms}`;
+}
+
+function syncTrackScroll() {
+    const duration = wavesurfer.getDuration();
+    if (!duration || !wavesurfer.isPlaying()) return; // Only auto-center while playing
+
+    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
+    if (!waveformWrapper) return;
+    
+    const totalWidth = waveformWrapper.offsetWidth;
+    const time = wavesurfer.getCurrentTime();
+    const playheadPx = (time / duration) * totalWidth;
+    
+    // Use the correctly identified scroll wrapper
+    const containerWidth = timelineScrollWrapper.parentElement.clientWidth;
+    const targetScroll = playheadPx - (containerWidth / 2);
+    
+    if (timelineScrollWrapper) {
+        timelineScrollWrapper.scrollLeft = targetScroll;
+    }
+}
+
+// Time Formatting (MM:SS.ms)
+function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    const ms = Math.floor((seconds % 1) * 100);
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`;
+}
+
+function updateTime() {
+    const time = wavesurfer.getCurrentTime();
+    currentTimeEl.textContent = formatTime(time);
+    updatePreview(time);
+}
+
+// Subtitle Logic
+function updatePreview(time) {
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    if (activeSub) {
+        if (activeSub.isRich) {
+            previewText.innerHTML = activeSub.text;
+        } else {
+            previewText.textContent = activeSub.text;
+        }
+        previewText.style.display = 'inline-block';
+        
+        // Apply Subtitle Properties
+        previewText.style.color = activeSub.color || '#ffffff';
+        previewText.style.backgroundColor = activeSub.backgroundColor || 'transparent';
+        previewText.style.borderRadius = '4px';
+        
+        // Dynamic Font Scaling to match output resolution
+        const ratio =  aspectRatioSelector.value;
+        let playResY = 1080;
+        if (ratio === '9/16') { playResY = 1920; }
+        else if (ratio === '1/1') { playResY = 1080; }
+        else if (ratio === '4/5') { playResY = 1350; }
+        
+        const canvasH = videoContainer.offsetHeight;
+        const fontScale = canvasH / playResY;
+        const finalFontSize = (activeSub.fontSize || 50) * fontScale;
+        const finalPadding = (activeSub.backgroundColor ? 12 : 0) * fontScale;
+
+        previewText.style.padding = `${4 * fontScale}px ${finalPadding}px`;
+        previewText.style.fontSize = `${finalFontSize}px`;
+        
+        // Wrap Width Logic
+        const wrapPercent = activeSub.wrapWidth || 95;
+        previewText.style.maxWidth = `${wrapPercent}%`;
+        
+        previewText.style.fontFamily = activeSub.fontOverride || fontSelector.value;
+        
+        const rotation = activeSub.rotation || 0;
+
+        // Shadow Properties (Scaled for Preview)
+        const sO = activeSub.shadowOffset ?? 2;
+        const sB = activeSub.shadowBlur ?? 4;
+        const sC = activeSub.shadowColor || '#000000cc';
+        
+        const finalShadowOffset = sO * fontScale;
+        const finalShadowBlur = sB * fontScale;
+        previewText.style.textShadow = `${finalShadowOffset}px ${finalShadowOffset}px ${finalShadowBlur}px ${sC}`;
+        
+        const subAlign = activeSub.textAlign || 'center';
+        previewText.style.textAlign = subAlign;
+        
+        let tx = '-50%';
+        if (subAlign === 'left') tx = '0%';
+        else if (subAlign === 'right') tx = '-100%';
+
+        if (activeSub.x !== undefined && activeSub.y !== undefined) {
+            previewText.style.left = `${activeSub.x}%`;
+            previewText.style.top = `${activeSub.y}%`;
+            previewText.style.bottom = 'auto';
+            previewText.style.transform = `translate(${tx}, -50%) rotate(${rotation}deg)`;
+        } else {
+            previewText.style.left = '50%';
+            previewText.style.top = 'auto';
+            previewText.style.bottom = '10%';
+            previewText.style.transform = `translate(${tx}, 0) rotate(${rotation}deg)`;
+        }
+        
+        // Update Alignment UI
+        document.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+        const activeBtn = document.getElementById(`sub-align-${subAlign}`);
+        if (activeBtn) activeBtn.classList.add('active');
+        
+        // Show Properties Panel
+        subPropsPanel.classList.add('visible');
+        
+        // Background Track Preview Logic - USE THE PASSED TIME PARAMETER
+        let activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
+        
+        // If we are currently dragging something from the library, it acts as a "temporary active bg"
+        if (!activeBG && draggingAssetPath) {
+             activeBG = { path: draggingAssetPath, x: 50, y: 50 };
+        }
+
+        if (activeBG) {
+            if (activeBG.path.startsWith('color:')) {
+                const hex = activeBG.path.split(':')[1];
+                videoContainer.style.backgroundImage = 'none';
+                videoContainer.style.backgroundColor = hex;
+                bgPosControls.classList.add('hidden'); // Positioning a solid color doesn't make sense
+            } else {
+                videoContainer.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
+                videoContainer.style.backgroundSize = 'cover';
+                videoContainer.style.backgroundPosition = `${activeBG.x}% ${activeBG.y}%`;
+                videoContainer.style.backgroundColor = 'transparent';
+                bgPosControls.classList.remove('hidden');
+                
+                // Sync sliders if selected
+                bgPosXSlider.value = activeBG.x;
+                bgPosYSlider.value = activeBG.y;
+            }
+        } else if (currentBgImagePath) {
+            // Legacy/Single Fallback
+            videoContainer.style.backgroundImage = `url('file://${currentBgImagePath.replace(/\\/g, '/')}')`;
+            videoContainer.style.backgroundSize = 'cover';
+            videoContainer.style.backgroundPosition = `${currentBgPosX}% ${currentBgPosY}%`;
+            videoContainer.style.backgroundColor = 'transparent';
+            bgPosControls.classList.remove('hidden');
+        } else {
+            videoContainer.style.backgroundImage = 'none';
+            videoContainer.style.backgroundColor = globalCanvasColor.substring(0, 7);
+            bgPosControls.classList.add('hidden');
+        }
+
+        if (document.activeElement !== subSizeInput && 
+            document.activeElement !== subSizeSlider &&
+            document.activeElement !== subFontOverride &&
+            !isDraggingColor) { 
+            
+            syncPickerToActiveLayer();
+            
+            subSizeInput.value = activeSub.fontSize || 32;
+            subSizeSlider.value = activeSub.fontSize || 32;
+            subFontOverride.value = activeSub.fontOverride || '';
+            subPosXInput.value = (activeSub.x ?? 50).toFixed(1);
+            subPosXSlider.value = activeSub.x ?? 50;
+            subPosYInput.value = (activeSub.y ?? 80).toFixed(1);
+            subPosYSlider.value = activeSub.y ?? 80;
+            
+            subWrapInput.value = activeSub.wrapWidth || 95;
+            subWrapSlider.value = activeSub.wrapWidth || 95;
+            
+            renderRecentColors();
+        }
+
+        // Live Video Seek if applicable
+        if (isVideo && mainVideo.readyState >= 2) {
+            mainVideo.currentTime = time;
+        }
+    } else {
+        previewText.style.display = 'none';
+        subPropsPanel.classList.remove('visible');
+        
+        // Background Track Preview Logic - Fallback for gaps
+        const activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
+        if (activeBG) {
+            videoContainer.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
+            videoContainer.style.backgroundSize = 'cover';
+            videoContainer.style.backgroundPosition = `${activeBG.x}% ${activeBG.y}%`;
+            bgPosControls.classList.remove('hidden');
+        } else {
+             videoContainer.style.backgroundImage = 'none';
+             videoContainer.style.backgroundColor = globalCanvasColor.substring(0, 7);
+             bgPosControls.classList.add('hidden');
+        }
+
+        if (isVideo && mainVideo.readyState >= 2) {
+            mainVideo.currentTime = time;
+        }
+    }
+    
+    // Highlight selected blocks in track
+    document.querySelectorAll('.track-block').forEach(block => {
+        const id = block.dataset.id; // Corrected types
+        const isSelected = selectedSubtitleIds.some(sid => String(sid) === String(id));
+        const isActive = activeSub && String(activeSub.id) === String(id);
+        
+        if (isSelected) block.classList.add('selected');
+        else block.classList.remove('selected');
+        
+        if (isActive) block.classList.add('active');
+        else block.classList.remove('active');
+    });
+
+    // 🚀 NEW: Library Highlighting sync
+    if (assetStatusEl) {
+        const activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
+        
+        // Clear previous active states in library
+        document.querySelectorAll('.asset-preview').forEach(p => p.classList.remove('active-on-timeline'));
+        
+        if (activeBG) {
+            // Find asset in library and highlight it
+            const libItems = document.querySelectorAll('.asset-preview');
+            libItems.forEach(item => {
+                // If the item stores the path, compare it. 
+                // Currently, we'll search by dataset if we add it or just re-render check.
+                // Let's rely on a dataset-path attribute I'll add in renderProjectAssets.
+                if (item.dataset.path === activeBG.path) {
+                    item.classList.add('active-on-timeline');
+                }
+            });
+            
+            const fileName = activeBG.path.startsWith('color:') ? 
+                             `Solid Color (${activeBG.path.split(':')[1]})` :
+                             activeBG.path.split(/[\\\/]/).pop();
+            
+            assetStatusEl.innerHTML = `<span style="color: #ffd700;">● Active on Timeline:</span> ${fileName.substring(0, 18)}...`;
+            assetStatusEl.style.opacity = '1';
+        } else {
+            // No BG under playhead
+            if (!selectedAssetPath) {
+                assetStatusEl.textContent = 'Select asset above...';
+                assetStatusEl.style.opacity = '0.6';
+            } else {
+                 const selName = selectedAssetPath.startsWith('color:') ? 
+                                `Solid Color (${selectedAssetPath.split(':')[1]})` :
+                                selectedAssetPath.split(/[\\\/]/).pop();
+                 assetStatusEl.textContent = `Selected: ${selName.substring(0, 15)}...`;
+                 assetStatusEl.style.opacity = '1';
+            }
+        }
+    }
+}
+
+function renderBackgroundTrack() {
+    console.log('Rendering background track. Data count:', backgrounds.length);
+    backgroundTrack.innerHTML = '';
+    const duration = wavesurfer.getDuration();
+    if (!duration) {
+        console.log('WaveSurfer duration not available for BG track render');
+        return;
+    }
+
+    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
+    if (waveformWrapper) {
+        backgroundTrack.style.width = `${waveformWrapper.offsetWidth}px`;
+    }
+
+    backgrounds.forEach((bg, index) => {
+        const block = document.createElement('div');
+        block.className = 'track-block';
+        const currentTime = wavesurfer.getCurrentTime();
+        if (currentTime >= bg.start && currentTime <= bg.end) block.classList.add('active');
+        block.dataset.id = bg.id;
+        if (selectedBackgroundId === bg.id) block.classList.add('selected');
+
+        const textWrapper = document.createElement('div');
+        textWrapper.className = 'track-text';
+        
+        if (bg.path.startsWith('color:')) {
+            const hex = bg.path.split(':')[1];
+            textWrapper.textContent = `COLOR: ${hex}`;
+        } else {
+            const fileName = bg.path.split(/[\\\/]/).pop();
+            textWrapper.textContent = `IMG: ${fileName}`;
+        }
+        block.appendChild(textWrapper);
+// ...
+
+        const left = (bg.start / duration) * 100;
+        const width = ((bg.end - bg.start) / duration) * 100;
+        block.style.left = `${left}%`;
+        block.style.width = `${width}%`;
+        block.style.top = '3px';
+
+        // Resize Handles
+        const leftHandle = document.createElement('div');
+        leftHandle.className = 'resize-handle handle-left';
+        const rightHandle = document.createElement('div');
+        rightHandle.className = 'resize-handle handle-right';
+        block.appendChild(leftHandle);
+        block.appendChild(rightHandle);
+
+        // Interaction
+        let isResizing = false;
+        let isDraggingBlock = false;
+        let startX, startLeft, startWidth, handleType;
+
+        block.onmousedown = (e) => {
+            selectedBackgroundId = bg.id;
+            selectedSubtitleIds = []; // Deselect subtitles when selecting backgrounds
+            renderSubtitleList(); 
+            renderBackgroundTrack();
+            
+            if (e.target.classList.contains('resize-handle')) {
+                isResizing = true;
+                handleType = e.target.classList.contains('handle-left') ? 'left' : 'right';
+            } else {
+                isDraggingBlock = true;
+            }
+            startX = e.clientX;
+            startLeft = (bg.start / duration) * backgroundTrack.offsetWidth;
+            startWidth = ((bg.end - bg.start) / duration) * backgroundTrack.offsetWidth;
+            e.stopPropagation();
+
+            // Sort backgrounds and find neighbors for overlap prevention
+            const sortedBGs = [...backgrounds].sort((a,b) => a.start - b.start);
+            const myIndex = sortedBGs.findIndex(b => b.id === bg.id);
+            const prevBG = myIndex > 0 ? sortedBGs[myIndex - 1] : null;
+            const nextBG = myIndex < sortedBGs.length - 1 ? sortedBGs[myIndex + 1] : null;
+
+            const onMouseMove = (e) => {
+                if (!isResizing && !isDraggingBlock) return;
+                const deltaX = e.clientX - startX;
+                const trackWidth = backgroundTrack.offsetWidth;
+                const duration = wavesurfer.getDuration();
+                
+                if (isResizing) {
+                    if (handleType === 'left') {
+                        let newStartTime = ((startLeft + deltaX) / trackWidth) * duration;
+                        // Limit by prev neighbor
+                        if (prevBG && newStartTime < prevBG.end) newStartTime = prevBG.end;
+                        if (newStartTime < 0) newStartTime = 0;
+                        if (newStartTime > bg.end - 0.1) newStartTime = bg.end - 0.1;
+
+                        bg.start = newStartTime;
+                        block.style.left = `${(bg.start / duration) * 100}%`;
+                        block.style.width = `${((bg.end - bg.start) / duration) * 100}%`;
+                    } else {
+                        let newEndTime = ((startLeft + startWidth + deltaX) / trackWidth) * duration;
+                        // Limit by next neighbor
+                        if (nextBG && newEndTime > nextBG.start) newEndTime = nextBG.start;
+                        if (newEndTime > duration) newEndTime = duration;
+                        if (newEndTime < bg.start + 0.1) newEndTime = bg.start + 0.1;
+
+                        bg.end = newEndTime;
+                        block.style.width = `${((bg.end - bg.start) / duration) * 100}%`;
+                    }
+                } else if (isDraggingBlock) {
+                    const blockDur = bg.end - bg.start;
+                    let newStartTime = ((startLeft + deltaX) / trackWidth) * duration;
+                    
+                    // Limit by both neighbors
+                    if (prevBG && newStartTime < prevBG.end) newStartTime = prevBG.end;
+                    if (nextBG && (newStartTime + blockDur) > nextBG.start) newStartTime = nextBG.start - blockDur;
+                    
+                    if (newStartTime < 0) newStartTime = 0;
+                    if (newStartTime + blockDur > duration) newStartTime = duration - blockDur;
+
+                    bg.start = newStartTime;
+                    bg.end = bg.start + blockDur;
+                    block.style.left = `${(bg.start / duration) * 100}%`;
+                }
+                updatePreview(bg.start); // Live preview of the start position
+            };
+
+            const onMouseUp = () => {
+                if (isResizing || isDraggingBlock) {
+                    isResizing = false;
+                    isDraggingBlock = false;
+                    pushToHistory();
+                    backgrounds.sort((a,b) => a.start - b.start);
+                    renderBackgroundTrack(); // Clean re-render after interactive edit
+                    ipcRenderer.invoke('save-backgrounds', backgrounds);
+                }
+                window.removeEventListener('mousemove', onMouseMove);
+                window.removeEventListener('mouseup', onMouseUp);
+            };
+
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+        };
+
+        backgroundTrack.appendChild(block);
+    });
+}
+
+function renderSubtitleTrack() {
+    subtitleTrack.innerHTML = '';
+    
+    // Clear selection when clicking on empty track space
+    subtitleTrack.onmousedown = (e) => {
+        if (e.target === subtitleTrack) {
+            selectedSubtitleIds = [];
+            renderSubtitleTrack();
+            updatePreview(wavesurfer.getCurrentTime());
+        }
+    };
+    const duration = wavesurfer.getDuration();
+    if (!duration) return;
+
+    // Set track width to match waveform
+    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
+    if (waveformWrapper) {
+        subtitleTrack.style.width = `${waveformWrapper.offsetWidth}px`;
+    }
+
+    // Sort subtitles by start time to handle track allocation
+    const sortedSubs = [...subtitles].sort((a, b) => a.start - b.start);
+    const trackHeights = []; // Stores the 'end' time of the last block in each track row
+
+    sortedSubs.forEach((sub) => {
+        // Find the first track row where this sub doesn't overlap
+        let trackIndex = trackHeights.findIndex(lastEnd => sub.start >= lastEnd);
+        
+        if (trackIndex === -1) {
+            // No available row, add a new one
+            trackIndex = trackHeights.length;
+            trackHeights.push(sub.end);
+        } else {
+            // Found a row, update its last end time
+            trackHeights[trackIndex] = sub.end;
+        }
+
+        // Assign the calculated trackIndex to the sub object for later logic (like Select All in Channel)
+        sub.trackIndex = trackIndex;
+
+        // Get actual index in the original subtitles array for the order label
+        const originalIndex = subtitles.findIndex(s => s.id === sub.id);
+
+        const block = document.createElement('div');
+        block.className = 'track-block';
+        if (selectedSubtitleIds.includes(sub.id)) block.classList.add('selected');
+        const activeSub = subtitles.find(s => wavesurfer.getCurrentTime() >= s.start && wavesurfer.getCurrentTime() <= s.end);
+        if (activeSub && activeSub.id === sub.id) block.classList.add('active');
+        block.dataset.id = sub.id;
+        
+        // Position vertically based on track index
+        const rowHeight = 40; // Height of each track row in px
+        block.style.top = `${rowHeight * trackIndex + 3}px`;
+        
+        const orderLabel = document.createElement('div');
+        orderLabel.className = 'track-order-label';
+        orderLabel.textContent = originalIndex + 1;
+        block.appendChild(orderLabel);
+        
+        const textWrapper = document.createElement('div');
+        textWrapper.className = 'track-text';
+        textWrapper.textContent = sub.text;
+        block.appendChild(textWrapper);
+
+        const durationSpan = document.createElement('div');
+        durationSpan.className = 'track-duration';
+        const dur = (sub.end - sub.start).toFixed(2);
+        durationSpan.textContent = `${dur}s`;
+        block.appendChild(durationSpan);
+        
+        block.title = `${originalIndex + 1}. ${sub.text} (${dur}s)`;
+        
+        const left = (sub.start / duration) * 100;
+        const width = ((sub.end - sub.start) / duration) * 100;
+        
+        block.style.left = `${left}%`;
+        block.style.width = `${width}%`;
+        
+        // Resize Handles
+        const leftHandle = document.createElement('div');
+        leftHandle.className = 'resize-handle handle-left';
+        
+        const rightHandle = document.createElement('div');
+        rightHandle.className = 'resize-handle handle-right';
+        
+        block.appendChild(leftHandle);
+        block.appendChild(rightHandle);
+        
+        // Resize/Drag State
+        let isResizing = false;
+        let isDraggingBlock = false;
+        let startX, startLeft, startWidth, handleType;
+
+        const onMouseDown = (e) => {
+            const subId = sub.id;
+
+            if (e.target.classList.contains('resize-handle')) {
+                isResizing = true;
+                handleType = e.target.classList.contains('handle-left') ? 'left' : 'right';
+            } else if (e.currentTarget.classList.contains('track-block')) {
+                isDraggingBlock = true;
+                
+                // Selection Logic (on Mousedown for instant feedback)
+                if (e.ctrlKey || e.metaKey) {
+                    if (selectedSubtitleIds.includes(subId)) {
+                        selectedSubtitleIds = selectedSubtitleIds.filter(id => id !== subId);
+                    } else {
+                        selectedSubtitleIds.push(subId);
+                    }
+                } else if (e.shiftKey && selectedSubtitleIds.length > 0) {
+                    const firstId = selectedSubtitleIds[0];
+                    const firstIdx = subtitles.findIndex(s => s.id === firstId);
+                    const currIdx = subtitles.findIndex(s => s.id === subId);
+                    const startIdx = Math.min(firstIdx, currIdx);
+                    const endIdx = Math.max(firstIdx, currIdx);
+                    selectedSubtitleIds = subtitles.slice(startIdx, endIdx + 1).map(s => s.id);
+                } else {
+                    // Start dragging/selecting this one
+                    if (!selectedSubtitleIds.includes(subId)) {
+                        selectedSubtitleIds = [subId];
+                    }
+                    wavesurfer.setTime(sub.start);
+                    if (isVideo) mainVideo.currentTime = sub.start;
+                }
+                updatePreview(wavesurfer.getCurrentTime());
+                renderSubtitleTrack();
+            } else {
+                return;
+            }
+
+            startX = e.clientX;
+            startLeft = parseFloat(block.style.left);
+            startWidth = parseFloat(block.style.width);
+            
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+            e.preventDefault();
+            e.stopPropagation(); // Prevent deselection from container
+        };
+
+        const onMouseMove = (e) => {
+            if (!isResizing && !isDraggingBlock) return;
+            
+            const dx = e.clientX - startX;
+            const containerWidth = subtitleTrack.offsetWidth;
+            const dxPercent = (dx / containerWidth) * 100;
+            
+            // Snapping Parameters
+            const snapThresholdSeconds = 0.15; // Snap if within 0.15s
+            const snapTargets = [...markers];
+            subtitles.forEach(s => {
+                if (s.id !== sub.id) {
+                    snapTargets.push(s.start);
+                    snapTargets.push(s.end);
+                }
+            });
+
+            const findSnapTime = (targetTime) => {
+                const nearest = snapTargets.reduce((prev, curr) => {
+                    return (Math.abs(curr - targetTime) < Math.abs(prev - targetTime) ? curr : prev);
+                }, Infinity);
+                return Math.abs(nearest - targetTime) < snapThresholdSeconds ? nearest : targetTime;
+            };
+
+            if (isResizing) {
+                if (handleType === 'left') {
+                    const rawNewLeft = startLeft + dxPercent;
+                    let newStartTime = (rawNewLeft / 100) * duration;
+                    newStartTime = findSnapTime(newStartTime);
+                    
+                    const newLeft = (newStartTime / duration) * 100;
+                    const newWidth = startWidth - (newLeft - startLeft);
+                    
+                    if (newWidth > 0.1) {
+                        block.style.left = `${newLeft}%`;
+                        block.style.width = `${newWidth}%`;
+                        sub.start = newStartTime;
+                    }
+                } else {
+                    const rawNewWidth = startWidth + dxPercent;
+                    let newEndTime = ((startLeft + rawNewWidth) / 100) * duration;
+                    newEndTime = findSnapTime(newEndTime);
+                    
+                    const newWidth = (newEndTime / duration) * 100 - startLeft;
+                    if (newWidth > 0.1) {
+                        block.style.width = `${newWidth}%`;
+                        sub.end = newEndTime;
+                    }
+                }
+            } else if (isDraggingBlock) {
+                const rawNewLeft = startLeft + dxPercent;
+                const oldDuration = sub.end - sub.start;
+                let newStartTime = (rawNewLeft / 100) * duration;
+                
+                // Snap either start or end
+                const snappedStart = findSnapTime(newStartTime);
+                const snappedEnd = findSnapTime(newStartTime + oldDuration);
+                
+                if (snappedStart !== newStartTime) {
+                    newStartTime = snappedStart;
+                } else if (snappedEnd !== (newStartTime + oldDuration)) {
+                    newStartTime = snappedEnd - oldDuration;
+                }
+
+                const newLeft = (newStartTime / duration) * 100;
+                block.style.left = `${newLeft}%`;
+                sub.start = newStartTime;
+                sub.end = sub.start + oldDuration;
+            }
+            updatePreview(wavesurfer.getCurrentTime());
+        };
+
+        const onMouseUp = () => {
+            if (isResizing || isDraggingBlock) {
+                isResizing = false;
+                isDraggingBlock = false;
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+                
+                // Re-render the track to handle potential new overlaps
+                renderSubtitleTrack();
+                renderSubtitleList();
+                ipcRenderer.invoke('save-subtitles', subtitles);
+            }
+        };
+
+        block.addEventListener('mousedown', onMouseDown);
+        
+        subtitleTrack.appendChild(block);
+    });
+
+    // Update container height based on number of tracks
+    const totalTracks = Math.max(1, trackHeights.length);
+    subtitleTrack.style.height = `${totalTracks * 40}px`;
+}
+
+// Background Management
+// Multiple Imports via Button
+resourceAddAssetsBtn.addEventListener('click', async () => {
+    console.log('Add Assets button clicked');
+    const filePaths = await ipcRenderer.invoke('open-multiple-bg-images');
+    console.log('IPC open-multiple-bg-images response:', filePaths);
+// ...
+    if (filePaths && filePaths.length > 0) {
+        filePaths.forEach(path => {
+            if (!projectAssets.includes(path)) {
+                projectAssets.push(path);
+            }
+        });
+        console.log('Updated projectAssets:', projectAssets);
+        renderProjectAssets();
+        ipcRenderer.invoke('save-project-assets', projectAssets);
+    } else {
+        console.log('No files selected or dialog canceled');
+    }
+});
+
+// Solid Color Import via Color Picker
+if (resourceAddColorInput) {
+    resourceAddColorInput.addEventListener('change', (e) => {
+        const hex = e.target.value; // e.g., #ff0000
+        const colorKey = `color:${hex}`;
+        if (!projectAssets.includes(colorKey)) {
+            projectAssets.push(colorKey);
+            renderProjectAssets();
+            ipcRenderer.invoke('save-project-assets', projectAssets);
+        }
+        // Reset so same color can be picked again if cleared
+        e.target.value = '#000000';
+    });
+}
+
+// Direct Drop Handling from OS
+assetsList.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    assetsList.classList.add('drag-over');
+});
+
+assetsList.addEventListener('dragleave', () => {
+    assetsList.classList.remove('drag-over');
+});
+
+assetsList.addEventListener('drop', (e) => {
+    e.preventDefault();
+    assetsList.classList.remove('drag-over');
+    
+    const files = Array.from(e.dataTransfer.files);
+    console.log('Files dropped into Resources Hub:', files.length);
+    
+    if (files.length > 0) {
+        const imageExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
+        files.forEach(file => {
+            const path = file.path;
+            const ext = (path && path.includes('.')) ? path.split('.').pop().toLowerCase() : '';
+            if (path && !projectAssets.includes(path) && (imageExtensions.includes('.' + ext))) {
+                projectAssets.push(path);
+            }
+        });
+        renderProjectAssets();
+        ipcRenderer.invoke('save-project-assets', projectAssets);
+    }
+});
+
+resourceClearAssetsBtn.addEventListener('click', () => {
+    if (confirm('Clear all project assets from the library?')) {
+        projectAssets = [];
+        renderProjectAssets();
+        ipcRenderer.invoke('save-project-assets', projectAssets);
+    }
+});
+
+function renderSubtitleList() {
+    subtitleList.innerHTML = '';
+    subtitles.forEach((sub, index) => {
+        const item = document.createElement('div');
+        item.className = 'subtitle-item';
+        
+        const contentWrapper = document.createElement('div');
+        contentWrapper.className = 'content-wrapper';
+        
+        const textEl = document.createElement('div');
+        textEl.className = 'text editable';
+        textEl.contentEditable = 'true';
+        textEl.textContent = sub.text;
+        
+        // Prevent click-to-seek from firing if we are typing
+        textEl.onclick = (e) => e.stopPropagation();
+        
+        textEl.onblur = (e) => {
+            const newText = e.target.textContent.trim();
+            if (newText !== sub.text) {
+                sub.text = newText;
+                renderSubtitleTrack(); // Sync timeline view
+                ipcRenderer.invoke('save-subtitles', subtitles);
+            }
+        };
+
+        contentWrapper.innerHTML = `
+            <div class="order-number">${index + 1}</div>
+            <div class="info-group">
+                <div class="time-info">${formatTime(sub.start)} --> ${formatTime(sub.end)}</div>
+            </div>
+        `;
+        
+        const infoGroup = contentWrapper.querySelector('.info-group');
+        infoGroup.appendChild(textEl);
+        
+        contentWrapper.onclick = () => {
+            wavesurfer.setTime(sub.start);
+            if (isVideo) mainVideo.currentTime = sub.start;
+        };
+        
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'delete-btn';
+        deleteBtn.innerHTML = '×';
+        deleteBtn.title = 'Remove subtitle';
+        deleteBtn.onclick = (e) => {
+            e.stopPropagation();
+            deleteSubtitle(sub.id);
+        };
+        
+        item.appendChild(contentWrapper);
+        item.appendChild(deleteBtn);
+        subtitleList.appendChild(item);
+    });
+}
+
+function deleteSubtitle(id) {
+    subtitles = subtitles.filter(sub => sub.id !== id);
+    renderSubtitleList();
+    renderSubtitleTrack();
+    ipcRenderer.invoke('save-subtitles', subtitles);
+}
+
+// Marker Logic
+function addMarker() {
+    const time = wavesurfer.getCurrentTime();
+    // Don't add duplicate markers at the same time
+    if (markers.some(m => Math.abs(m - time) < 0.1)) return;
+    
+    markers.push(time);
+    markers.sort((a, b) => a - b);
+    renderMarkers();
+    ipcRenderer.invoke('save-markers', markers);
+}
+
+function renderMarkers() {
+    markerLayer.innerHTML = '';
+    
+    const duration = wavesurfer.getDuration();
+    if (!duration) return;
+
+    markers.forEach(time => {
+        const marker = document.createElement('div');
+        marker.className = 'timeline-marker';
+        const left = (time / duration) * 100;
+        marker.style.left = `${left}%`;
+        markerLayer.appendChild(marker);
+    });
+}
+
+function clearMarkers() {
+    markers = [];
+    renderMarkers();
+    ipcRenderer.invoke('save-markers', markers);
+}
+
+// Drag and Drop Logic for Mapping
+let lastTimingSelection = null;
+
+const waveformContainer = document.getElementById('waveform-container');
+
+// Mapping Drop Listeners for both waveform and tracks
+[waveformContainer, subtitleTrackContainer, backgroundTrackContainer].forEach(container => {
+    container.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        container.classList.add('drag-over');
+    });
+
+    container.addEventListener('dragleave', () => {
+        container.classList.remove('drag-over');
+    });
+
+    container.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        container.classList.add('drag-over');
+
+        const duration = wavesurfer.getDuration();
+        if (!duration || !ghostBlock) return;
+
+        const rect = container.getBoundingClientRect();
+        const timelineWrapper = document.getElementById('timeline-scroll-wrapper');
+        const scrollLeft = timelineWrapper ? timelineWrapper.scrollLeft : 0;
+        
+        const localX = e.clientX - rect.left;
+        const totalX = localX + scrollLeft;
+        
+        // Use the reliable calculation for total width same as in ruler
+        const zoom = Number(zoomSlider.value);
+        const totalWidth = (duration / 100) * zoom;
+
+        if (totalWidth <= 0) return;
+
+        let dropTime = (totalX / totalWidth) * duration;
+        const defaultDur = 3;
+
+        // Position ghost block
+        ghostBlock.classList.remove('hidden');
+        ghostBlock.style.display = 'block'; // Force override if needed
+        ghostBlock.style.left = `${(totalX / totalWidth) * 100}%`;
+        ghostBlock.style.width = `${(defaultDur / duration) * 100}%`;
+        
+        console.log('Drag Preview:', { dropTime, localX, scrollLeft, totalWidth, dragging: !!draggingAssetPath });
+
+        if (draggingAssetPath) {
+            ghostBlock.style.backgroundImage = `url('file://${draggingAssetPath.replace(/\\/g, '/')}')`;
+            ghostBlock.style.backgroundSize = 'cover';
+            ghostBlock.style.backgroundPosition = 'center';
+        }
+
+        // Live Preview on Canvas
+        updatePreview(dropTime);
+    });
+
+    container.addEventListener('dragleave', () => {
+        container.classList.remove('drag-over');
+        if (ghostBlock) ghostBlock.classList.add('hidden');
+    });
+
+    container.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        container.classList.remove('drag-over');
+        if (ghostBlock) ghostBlock.classList.add('hidden');
+        
+        const duration = wavesurfer.getDuration();
+        if (!duration) return;
+
+        // Correct offset calculation including scroll position
+        const rect = container.getBoundingClientRect();
+        const timelineWrapper = document.getElementById('timeline-scroll-wrapper');
+        const scrollLeft = timelineWrapper ? timelineWrapper.scrollLeft : 0;
+        
+        // Find the internal content div for total width reference
+        const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
+        const totalWidth = waveformWrapper ? waveformWrapper.offsetWidth : container.offsetWidth;
+
+        const localX = e.clientX - rect.left;
+        const totalX = localX + scrollLeft;
+        let dropTime = (totalX / totalWidth) * duration;
+        
+        const libAssetPath = e.dataTransfer.getData('application/asset-path');
+        const osFiles = e.dataTransfer.files;
+
+        console.log('Drop data:', { libAssetPath, osFileCount: osFiles.length });
+
+        if (libAssetPath) {
+            console.log('Adding single background from library:', libAssetPath);
+            // Case 1: Dragging from Library
+            addSingleBackgroundAtTime(libAssetPath, dropTime);
+        } else if (osFiles && osFiles.length > 0) {
+            console.log('Adding OS files to timeline:', osFiles.length);
+            // Case 2: Dragging from OS directly to Timeline
+            const paths = Array.from(osFiles).map(f => f.path).filter(p => !!p);
+            if (paths.length > 0) {
+                // Ensure they are in our project library too
+                paths.forEach(p => {
+                     if (!projectAssets.includes(p)) projectAssets.push(p);
+                });
+                renderProjectAssets();
+                ipcRenderer.invoke('save-project-assets', projectAssets);
+                
+                // Add all to timeline sequentially
+                addMultipleBackgroundsAtTime(paths, dropTime);
+            }
+        }
+        e.stopPropagation();
+    });
+});
+
+function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
+    const duration = wavesurfer.getDuration();
+    const desiredDuration = customDur || parseFloat(assetDurInput.value) || 3.0;
+    
+    backgrounds.sort((a,b) => a.start - b.start);
+    let safeStartTime = targetTime;
+    for (const bg of backgrounds) {
+        if (safeStartTime >= bg.start && safeStartTime < bg.end) {
+            safeStartTime = bg.end;
+        }
+    }
+    
+    if (safeStartTime >= duration) return;
+
+    backgrounds.push({
+        id: Date.now() + Math.random(),
+        start: safeStartTime,
+        end: Math.min(duration, safeStartTime + desiredDuration),
+        path: path,
+        x: 50,
+        y: 50
+    });
+    
+    backgrounds.sort((a,b) => a.start - b.start);
+    renderBackgroundTrack();
+    updatePreview(safeStartTime);
+    ipcRenderer.invoke('save-backgrounds', backgrounds);
+}
+
+function addMultipleBackgroundsAtTime(paths, startTime) {
+    const duration = wavesurfer.getDuration();
+    const desiredDuration = 3;
+    let nextStartTime = startTime;
+
+    paths.forEach(path => {
+        backgrounds.sort((a,b) => a.start - b.start);
+        let safeStartTime = nextStartTime;
+        for (const bg of backgrounds) {
+             if (safeStartTime >= bg.start && safeStartTime < bg.end) {
+                 safeStartTime = bg.end;
+             }
+        }
+        
+        if (safeStartTime < duration) {
+            backgrounds.push({
+                id: Date.now() + Math.random(),
+                start: safeStartTime,
+                end: Math.min(duration, safeStartTime + desiredDuration),
+                path: path,
+                x: 50,
+                y: 50
+            });
+            nextStartTime = safeStartTime + desiredDuration;
+        }
+    });
+
+    backgrounds.sort((a,b) => a.start - b.start);
+    renderBackgroundTrack();
+    updatePreview(startTime);
+    ipcRenderer.invoke('save-backgrounds', backgrounds);
+}
+
+// Mouse Wheel Zoom & Scroll
+timelineContainer.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) {
+        // Zoom: Ctrl + Wheel
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -20 : 20;
+        const newZoom = Math.max(10, Math.min(1000, Number(zoomSlider.value) + delta));
+        zoomSlider.value = newZoom;
+        wavesurfer.zoom(newZoom);
+    } else if (e.shiftKey) {
+        // Horizontal Scroll: Shift + Wheel
+        e.preventDefault();
+        const scrollAmount = e.deltaY;
+        if (timelineScrollWrapper) {
+            timelineScrollWrapper.scrollLeft += scrollAmount;
+            syncTrackScroll();
+        }
+    } else {
+        // Playhead Position: Normal Wheel
+        e.preventDefault();
+        const seekAmount = e.deltaY > 0 ? 0.5 : -0.5; // Small increment for fine control
+        const newTime = Math.max(0, Math.min(wavesurfer.getDuration(), wavesurfer.getCurrentTime() + seekAmount));
+        wavesurfer.setTime(newTime);
+        if (isVideo) mainVideo.currentTime = newTime;
+    }
+}, { passive: false });
+
+
+async function importSubtitleFile() {
+    const response = await ipcRenderer.invoke('import-tts-json'); // Keeping the IPC name back-compat for now or refactor
+    if (!response) return;
+
+    const { content, filePath } = response;
+    let newSubtitles = [];
+
+    if (filePath.toLowerCase().endsWith('.json')) {
+        try {
+            const data = JSON.parse(content);
+            if (Array.isArray(data)) {
+                data.forEach(item => {
+                    if (item.text && item.start !== undefined) {
+                        let start = parseFloat(item.start);
+                        let end = item.end !== undefined ? parseFloat(item.end) : 
+                                  item.duration !== undefined ? start + parseFloat(item.duration) : 
+                                  start + 2;
+                        newSubtitles.push({ 
+                            id: Date.now() + Math.random(), 
+                            start, end, 
+                            text: item.text,
+                            shadowColor: '#000000ff' // Default black shadow for contrast
+                        });
+                    }
+                });
+            }
+        } catch (e) {
+            alert('Failed to parse JSON: ' + e.message);
+            return;
+        }
+    } else if (filePath.toLowerCase().endsWith('.srt')) {
+        newSubtitles = parseSrt(content);
+    } else if (filePath.toLowerCase().endsWith('.ass') || filePath.toLowerCase().endsWith('.ssa')) {
+        newSubtitles = parseAss(content);
+    }
+
+    if (newSubtitles.length > 0) {
+        subtitles = [...subtitles, ...newSubtitles];
+        subtitles.sort((a, b) => a.start - b.start);
+        renderSubtitleList();
+        renderSubtitleTrack();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+        alert(`Successfully imported ${newSubtitles.length} subtitles.`);
+    } else {
+        alert('No valid subtitles found in the file.');
+    }
+}
+
+function parseSrt(data) {
+    const subs = [];
+    const blocks = data.trim().split(/\n\s*\n/);
+    
+    blocks.forEach(block => {
+        const lines = block.split('\n');
+        if (lines.length >= 3) {
+            const timeLine = lines[1];
+            const textLines = lines.slice(2).join('\n');
+            const match = timeLine.match(/(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})/);
+            
+            if (match) {
+                const start = srtTimeToSeconds(match[1]);
+                const end = srtTimeToSeconds(match[2]);
+                subs.push({ 
+                    id: Date.now() + Math.random(), 
+                    start, end, 
+                    text: textLines,
+                    shadowColor: '#000000ff' // Default black shadow for contrast
+                });
+            }
+        }
+    });
+    return subs;
+}
+
+function srtTimeToSeconds(time) {
+    const [hms, ms] = time.split(',');
+    const [h, m, s] = hms.split(':');
+    return parseInt(h) * 3600 + parseInt(m) * 60 + parseInt(s) + parseInt(ms) / 1000;
+}
+
+function parseAss(content) {
+    const subs = [];
+    const lines = content.split(/\r?\n/);
+    const overwriteInternalStyles = importOverwriteToggle ? importOverwriteToggle.checked : true;
+    
+    // 1. Initial Style Map
+    const styleMap = {};
+    lines.forEach(line => {
+        if (line.startsWith('Style:')) {
+            const parts = line.split(',');
+            if (parts.length >= 4) {
+                const name = parts[0].replace('Style:', '').trim();
+                const colorHex = parts[3].trim(); // Primary color
+                // Convert &HAA BB GG RR format to #RRGGBB
+                const raw = colorHex.replace('&H', '').replace('&', '');
+                const bgr = raw.length >= 6 ? raw.substring(raw.length - 6) : raw.padStart(6, '0');
+                const rgb = `${bgr.substring(4,6)}${bgr.substring(2,4)}${bgr.substring(0,2)}`;
+                styleMap[name] = `#${rgb.toLowerCase()}`;
+            }
+        }
+    });
+
+    lines.forEach(line => {
+        if (line.startsWith('Dialogue:')) {
+            const parts = line.split(',');
+            if (parts.length >= 10) {
+                const styleName = parts[3].trim();
+                const startStr = parts[1].trim();
+                const endStr = parts[2].trim();
+                const rawText = parts.slice(9).join(',').trim();
+                
+                // Base metadata
+                const subObj = {
+                    id: Date.now() + Math.random(),
+                    start: assTimeToSeconds(startStr),
+                    end: assTimeToSeconds(endStr),
+                    text: rawText.replace(/\{.*?\}/g, '').replace(/\\N/g, '\n'),
+                    shadowColor: '#000000ff'
+                };
+
+                // Map default color from Style
+                if (styleMap[styleName]) subObj.color = styleMap[styleName] + 'ff';
+
+                if (!overwriteInternalStyles) {
+                    subObj.isRich = true;
+                    let html = rawText.replace(/\\N/g, '<br>');
+                    const tags = html.split(/(\{.*?\})/);
+                    let result = '';
+                    let openSpan = false;
+                    
+                    tags.forEach(t => {
+                        if (t.startsWith('{') && t.endsWith('}')) {
+                            // Extract multi-tags inside brace: {\c&H...&\fs... }
+                            const content = t.substring(1, t.length - 1);
+                            const segments = content.split('\\').filter(s => s.length > 0);
+                            
+                            segments.forEach(seg => {
+                                const cMatch = seg.match(/^(?:1?c)&H([0-9a-fA-F]{2,8})&?/);
+                                if (cMatch) {
+                                    const raw = cMatch[1];
+                                    const bgr = raw.length >= 6 ? raw.substring(raw.length - 6) : raw.padStart(6, '0');
+                                    const rgb = `${bgr.substring(4,6)}${bgr.substring(2,4)}${bgr.substring(0,2)}`;
+                                    if (openSpan) result += '</span>';
+                                    result += `<span style="color: #${rgb.toLowerCase()};">`;
+                                    openSpan = true;
+                                }
+                                if (seg.startsWith('r')) {
+                                    if (openSpan) result += '</span>';
+                                    openSpan = false;
+                                }
+                            });
+                        } else {
+                            result += t;
+                        }
+                    });
+                    if (openSpan) result += '</span>';
+                    subObj.text = result;
+
+                    // pos mapping
+                    const posMatch = rawText.match(/\\pos\((\d+),(\d+)\)/);
+                    if (posMatch) {
+                        const ratio = aspectRatioSelector.value;
+                        let resX = 1920, resY = 1080;
+                        if (ratio === '9/16') { resX = 1080; resY = 1920; }
+                        else if (ratio === '1/1') { resX = 1080; resY = 1080; }
+                        else if (ratio === '4/5') { resX = 1080; resY = 1350; }
+                        subObj.x = (parseInt(posMatch[1]) / resX) * 100;
+                        subObj.y = (parseInt(posMatch[2]) / resY) * 100;
+                    }
+                }
+                
+                if (!isNaN(subObj.start) && !isNaN(subObj.end)) {
+                    subs.push(subObj);
+                }
+            }
+        }
+    });
+    return subs;
+}
+
+function assTimeToSeconds(time) {
+    const parts = time.split(':');
+    if (parts.length < 3) return NaN;
+    const h = parseInt(parts[0]);
+    const m = parseInt(parts[1]);
+    const s = parseFloat(parts[2]);
+    return h * 3600 + m * 60 + s;
+}
+
+// Event Listeners
+loadVideoBtn.addEventListener('click', async () => {
+    const filePath = await ipcRenderer.invoke('open-media-file'); // Still using same generic file picker
+    if (filePath) {
+        loadMedia(filePath);
+    }
+});
+
+loadAudioBtn.addEventListener('click', async () => {
+    const filePath = await ipcRenderer.invoke('open-media-file');
+    if (filePath) {
+        loadMedia(filePath);
+    }
+});
+
+assetAddPlayheadBtn.addEventListener('click', () => {
+    if (selectedAssetPath) {
+        addSingleBackgroundAtTime(selectedAssetPath, wavesurfer.getCurrentTime());
+    } else {
+        alert('Please select an asset from the list below first.');
+    }
+});
+
+assetFillBtn.addEventListener('click', () => {
+    if (!selectedAssetPath) {
+        alert('Please select an asset from the list first.');
+        return;
+    }
+    const duration = wavesurfer.getDuration();
+    if (!duration) return;
+    
+    if (confirm('Fill the entire project timeline with the selected asset? (This will clear existing backgrounds)')) {
+        backgrounds = [{
+            id: Date.now(),
+            start: 0,
+            end: duration,
+            path: selectedAssetPath,
+            x: 50,
+            y: 50
+        }];
+        renderBackgroundTrack();
+        updatePreview(wavesurfer.getCurrentTime());
+        ipcRenderer.invoke('save-backgrounds', backgrounds);
+    }
+});
+
+loadBgImageBtn.addEventListener('click', async () => {
+    const filePath = await ipcRenderer.invoke('open-bg-image');
+    if (filePath) {
+        const currentTime = wavesurfer.getCurrentTime();
+        // Add a 0.4 second background at current position
+        const newBG = {
+            id: Date.now(),
+            start: currentTime,
+            end: Math.min(wavesurfer.getDuration(), currentTime + 0.4),
+            path: filePath,
+            x: 50,
+            y: 50
+        };
+        backgrounds.push(newBG);
+        if (!projectAssets.includes(filePath)) {
+            projectAssets.push(filePath);
+            renderProjectAssets();
+            ipcRenderer.invoke('save-project-assets', projectAssets);
+        }
+        currentBgImagePath = null; 
+        renderBackgroundTrack();
+        updatePreview(currentTime);
+        ipcRenderer.invoke('save-backgrounds', backgrounds);
+    }
+});
+
+// Deselection Listener: Click outside blocks to clear
+[timelineContainer, waveformContainer].forEach(container => {
+    container.addEventListener('mousedown', (e) => {
+        // Only clear if we didn't click a block (handled by stopPropagation)
+        // and only on primary click
+        if (e.button === 0) {
+            selectedSubtitleIds = [];
+            renderSubtitleTrack();
+            renderSubtitleList();
+            updatePreview(wavesurfer.getCurrentTime());
+            
+            // Hide props panel if no active sub
+            const time = wavesurfer.getCurrentTime();
+            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            if (!activeSub) subPropsPanel.classList.remove('visible');
+        }
+    });
+});
+
+clearBgImageBtn.addEventListener('click', () => {
+    if (confirm('Clear all background images from the timeline?')) {
+        pushToHistory();
+        backgrounds = [];
+        selectedBackgroundId = null;
+        currentBgImagePath = null;
+        renderBackgroundTrack();
+        updatePreview(wavesurfer.getCurrentTime());
+        ipcRenderer.invoke('save-backgrounds', backgrounds);
+    }
+});
+
+bgPosXSlider.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value);
+    const activeBG = backgrounds.find(bg => wavesurfer.getCurrentTime() >= bg.start && wavesurfer.getCurrentTime() <= bg.end);
+    if (activeBG) {
+        activeBG.x = val;
+    } else {
+        currentBgPosX = val;
+    }
+    updatePreview(wavesurfer.getCurrentTime());
+});
+
+bgPosYSlider.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value);
+    const activeBG = backgrounds.find(bg => wavesurfer.getCurrentTime() >= bg.start && wavesurfer.getCurrentTime() <= bg.end);
+    if (activeBG) {
+        activeBG.y = val;
+    } else {
+        currentBgPosY = val;
+    }
+    updatePreview(wavesurfer.getCurrentTime());
+});
+
+importSubtitlesBtn.addEventListener('click', importSubtitleFile);
+
+clearSubtitlesBtn.addEventListener('click', () => {
+    if (confirm('Clear all subtitles?')) {
+        pushToHistory();
+        subtitles = [];
+        renderSubtitleList();
+        updatePreview(wavesurfer.getCurrentTime());
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+playPauseBtn.addEventListener('click', () => wavesurfer.playPause());
+
+zoomSlider.addEventListener('input', (e) => {
+    const minPxPerSec = Number(e.target.value);
+    wavesurfer.zoom(minPxPerSec);
+    
+    // Explicitly update all width-dependent components
+    renderTimelineRuler();
+    renderSubtitleTrack();
+    syncTrackScroll(); // Keep markers in sync
+});
+
+fontSelector.addEventListener('change', (e) => {
+    const font = e.target.value;
+    previewText.style.fontFamily = font;
+    ipcRenderer.invoke('save-font-config', font);
+});
+
+aspectRatioSelector.addEventListener('change', () => {
+    updateCanvasSize();
+});
+
+function updateCanvasSize() {
+    const ratioVal = aspectRatioSelector.value;
+    let targetW = 1920;
+    let targetH = 1080;
+    
+    if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
+    else if (ratioVal === '1/1') { targetW = 1080; targetH = 1080; }
+    else if (ratioVal === '4/5') { targetW = 1080; targetH = 1350; }
+    
+    const parent = videoContainer.parentElement;
+    if (!parent) return;
+    
+    const maxW = parent.clientWidth - 60; 
+    const maxH = parent.clientHeight - 60;
+    
+    let scale = Math.min(maxW / targetW, maxH / targetH);
+    
+    const finalW = Math.round(targetW * scale);
+    const finalH = Math.round(targetH * scale);
+    
+    videoContainer.style.width = `${finalW}px`;
+    videoContainer.style.height = `${finalH}px`;
+}
+
+window.addEventListener('resize', updateCanvasSize);
+
+toggleMarkersBtn.addEventListener('click', () => {
+    markerLayer.classList.toggle('hidden');
+    const isHidden = markerLayer.classList.contains('hidden');
+    toggleMarkersBtn.textContent = isHidden ? 'Show Markers' : 'Hide Markers';
+    ipcRenderer.invoke('save-markers-visibility', !isHidden);
+});
+// Sidebar Tab Switching logic
+document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const section = btn.closest('.sidebar-tabs');
+        section.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+        section.querySelector(`#${target}`).classList.add('active');
+    });
+});
+
+clearMarkersBtn.addEventListener('click', () => {
+    if (confirm('Are you sure you want to clear all markers?')) {
+        clearMarkers();
+    }
+});
+
+function renderProjectAssets() {
+    if (!assetsList) {
+        console.error('assetsList (assets-list) element not found!');
+        return;
+    }
+    console.log('Rendering project assets. Current count:', projectAssets.length);
+    assetsList.innerHTML = '';
+    
+    projectAssets.forEach(path => {
+        const div = document.createElement('div');
+        div.className = 'asset-preview';
+        
+        let fileName = '';
+        if (path.startsWith('color:')) {
+            const hex = path.split(':')[1];
+            div.style.backgroundColor = hex;
+            fileName = `Solid Color (${hex})`;
+        } else {
+            div.style.backgroundImage = `url('file://${path.replace(/\\/g, '/')}')`;
+            fileName = path.split(/[\\\/]/).pop();
+        }
+        
+        div.title = fileName;
+        div.draggable = true;
+        div.dataset.path = path; // Important for timeline sync highlighting
+        
+        div.addEventListener('dragstart', (e) => {
+            draggingAssetPath = path;
+            e.dataTransfer.setData('application/asset-path', path);
+            div.classList.add('dragging');
+        });
+
+        div.addEventListener('dragend', () => {
+            draggingAssetPath = null;
+            div.classList.remove('dragging');
+        });
+
+        div.onclick = () => {
+            console.log('Asset selected:', fileName);
+            selectedAssetPath = path;
+            
+            // UI Feedback
+            document.querySelectorAll('.asset-preview').forEach(p => p.classList.remove('selected'));
+            div.classList.add('selected');
+            
+            assetStatusEl.textContent = `Selected: ${fileName.substring(0, 15)}...`;
+            assetStatusEl.style.opacity = '1';
+        };
+        
+        assetsList.appendChild(div);
+    });
+}
+
+// Keyboard Shortcuts
+window.addEventListener('keydown', (e) => {
+    // 0. Bail out of ALL global shortcuts if typing in an input/textarea or contentEditable div
+    if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) || document.activeElement.isContentEditable) {
+        return;
+    }
+
+    // Undo/Redo
+    if (e.ctrlKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undoActions();
+        return;
+    }
+    if ((e.ctrlKey && e.key.toLowerCase() === 'y') || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'z')) {
+        e.preventDefault();
+        redoActions();
+        return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const time = wavesurfer.getCurrentTime();
+        
+        // Find focused sub (either selected or under playhead)
+        let focusSub = null;
+        if (selectedSubtitleIds.length > 0) {
+            focusSub = subtitles.find(s => s.id === selectedSubtitleIds[0]);
+        } else {
+            focusSub = subtitles.find(s => time >= s.start && time <= s.end);
+        }
+
+        if (focusSub && focusSub.trackIndex !== undefined) {
+            // Select all in same visual channel
+            selectedSubtitleIds = subtitles
+                .filter(s => s.trackIndex === focusSub.trackIndex)
+                .map(s => s.id);
+        } else {
+            // If no clear target, select everything as a fallback
+            selectedSubtitleIds = subtitles.map(s => s.id);
+        }
+
+        renderSubtitleTrack();
+        renderSubtitleList();
+        updatePreview(time);
+        return;
+    }
+
+    // NEW: Backspace/Delete to Remove Selected Segments
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        if (selectedSubtitleIds.length > 0 || selectedBackgroundId) {
+            e.preventDefault();
+            pushToHistory(); // Save before deletion
+            
+            // 1. Handle Subtitles
+            if (selectedSubtitleIds.length > 0) {
+                subtitles = subtitles.filter(s => !selectedSubtitleIds.includes(s.id));
+                selectedSubtitleIds = [];
+                renderSubtitleTrack();
+                renderSubtitleList();
+                ipcRenderer.invoke('save-subtitles', subtitles);
+            }
+            
+            // 2. Handle Backgrounds
+            if (selectedBackgroundId) {
+                backgrounds = backgrounds.filter(bg => bg.id !== selectedBackgroundId);
+                selectedBackgroundId = null;
+                renderBackgroundTrack();
+                ipcRenderer.invoke('save-backgrounds', backgrounds);
+            }
+            
+            updatePreview(wavesurfer.getCurrentTime());
+            // Close props panel since nothing is selected
+            subPropsPanel.classList.remove('visible');
+        }
+        return;
+    }
+
+
+    if (e.key === ' ') isSpacePressed = true;
+    if (e.key.toLowerCase() === 's') isSKeyPressed = true;
+    if (e.key.toLowerCase() === 'r') isRKeyPressed = true;
+
+    if (e.altKey && e.key.toLowerCase() === 's') {
+        // Start mark with Alt+S
+        if (currentStartTime === null) {
+            currentStartTime = wavesurfer.getCurrentTime();
+            renderSubtitleTrack(); 
+        } else {
+            console.log('Already marking start');
+        }
+    }
+    if (e.altKey && e.key.toLowerCase() === 'e') {
+        // End mark with Alt+E
+        if (currentStartTime !== null) {
+            const end = wavesurfer.getCurrentTime();
+            subtitles.push({ id: Date.now(), start: currentStartTime, end: end, text: 'New Segment' });
+            currentStartTime = null;
+            renderSubtitleTrack();
+            renderSubtitleList();
+            ipcRenderer.invoke('save-subtitles', subtitles);
+        }
+    }
+
+    if (e.key === ' ') {
+        wavesurfer.playPause();
+        e.preventDefault();
+    }
+
+    if (e.key.toLowerCase() === 'm') {
+        addMarker(wavesurfer.getCurrentTime());
+    }
+    if (e.key.toLowerCase() === 'c') {
+        clearMarkers();
+        e.preventDefault();
+    }
+
+    // Arrow keys for seeking (Left/Right)
+    if (e.key === 'ArrowLeft') {
+        const skip = e.shiftKey ? 0.5 : 2;
+        const newTime = Math.max(0, wavesurfer.getCurrentTime() - skip);
+        wavesurfer.setTime(newTime);
+        if (isVideo) mainVideo.currentTime = newTime;
+        e.preventDefault();
+    } else if (e.key === 'ArrowRight') {
+        const skip = e.shiftKey ? 0.5 : 2;
+        const newTime = Math.min(wavesurfer.getDuration(), wavesurfer.getCurrentTime() + skip);
+        wavesurfer.setTime(newTime);
+        if (isVideo) mainVideo.currentTime = newTime;
+        e.preventDefault();
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    if (e.key === ' ') isSpacePressed = false;
+    if (e.key.toLowerCase() === 's') isSKeyPressed = false;
+    if (e.key.toLowerCase() === 'r') isRKeyPressed = false;
+});
+
+// Export Logic
+exportSrtBtn.addEventListener('click', async () => {
+    if (subtitles.length === 0) return;
+    
+    let srtContent = '';
+    subtitles.forEach((sub, index) => {
+        srtContent += `${index + 1}\n`;
+        srtContent += `${formatSrtTime(sub.start)} --> ${formatSrtTime(sub.end)}\n`;
+        srtContent += `${sub.text}\n\n`;
+    });
+
+    const success = await ipcRenderer.invoke('save-srt', srtContent);
+    if (success) console.log('Exported successfully');
+});
+
+
+// Font Mapping for ASS 
+function getFontName(val) {
+    if (!val || val === 'system-ui') return 'Arial';
+    return val;
+}
+
+function generateAssContent() {
+    const selectedFont = getFontName(fontSelector.value);
+    
+    // Map ratio selection to ASS play resolutions
+    const ratio = aspectRatioSelector.value;
+    let playResX = 1920;
+    let playResY = 1080;
+    
+    if (ratio === '9/16') { playResX = 1080; playResY = 1920; }
+    else if (ratio === '1/1') { playResX = 1080; playResY = 1080; }
+    else if (ratio === '4/5') { playResX = 1080; playResY = 1350; }
+
+    let assContent = '[Script Info]\n';
+    assContent += 'Title: Subtitle Composer Export\n';
+    assContent += 'ScriptType: v4.00+\n';
+    assContent += 'WrapStyle: 0\n';
+    assContent += `PlayResX: ${playResX}\n`;
+    assContent += `PlayResY: ${playResY}\n\n`;
+    
+    assContent += '[V4+ Styles]\n';
+    assContent += 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n';
+    assContent += `Style: Default,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,5,10,10,10,1\n`;
+    assContent += `Style: OpaqueBox,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,4,0,5,10,10,10,1\n\n`;
+    
+    assContent += '[Events]\n';
+    assContent += 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
+    
+    subtitles.forEach((sub) => {
+        let text = sub.text.replace(/\n/g, '\\N');
+        
+        if (sub.isRich) {
+            // Convert HTML spans back to ASS color tags
+            // <span style="color: #rrggbb;"> -> {\c&Hbbggrr&}
+            text = text.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
+                const r = rgb.substring(0, 2);
+                const g = rgb.substring(2, 4);
+                const b = rgb.substring(4, 6);
+                
+                // Get segment base properties to recover after the span
+                const baseColorHex = sub.color || '#ffffffff';
+                const br = baseColorHex.substring(1,3);
+                const bg = baseColorHex.substring(3,5);
+                const bb = baseColorHex.substring(5,7);
+                
+                let recoveryTags = `\\c&H${bb}${bg}${br}&`;
+                if (sub.fontOverride) recoveryTags += `\\fn${getFontName(sub.fontOverride)}`;
+                
+                return `{\\c&H${b}${g}${r}&}${content}{${recoveryTags}}`;
+            });
+            // Convert <br> back to \N
+            text = text.replace(/<br\s*\/?>/gi, '\\N');
+            // Final safety strip of any other HTML
+            text = text.replace(/<\/?[^>]+(>|$)/g, "");
+        }
+        const start = formatAssTime(sub.start);
+        const end = formatAssTime(sub.end);
+        
+        // Finalized coordinates (Fallback to 50/90 for imports)
+        const posX = sub.x !== undefined ? sub.x : 50;
+        const posY = sub.y !== undefined ? sub.y : 90;
+        const assX = Math.round((posX / 100) * playResX);
+        const assY = Math.round((posY / 100) * playResY);
+
+        // Alignment Anchor (\an4=Left, \an5=Center, \an6=Right)
+        const subAlign = sub.textAlign || 'center';
+        let assAn = 5; 
+        if (subAlign === 'left') assAn = 4;
+        else if (subAlign === 'right') assAn = 6;
+
+        const assSize = Math.round(sub.fontSize || 50);
+        const rotation = sub.rotation || 0;
+        const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
+        const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
+
+        // Base tags without position (we'll add \pos at the end)
+        let baseTags = `\\an${assAn}`;
+        if (sub.fontOverride) baseTags += `\\fn${getFontName(sub.fontOverride)}`;
+        baseTags += `\\fs${assSize}`;
+        if (rotation) baseTags += `\\frz${rotation}`;
+
+        if (sub.color) {
+            const r = sub.color.substring(1, 3);
+            const g = sub.color.substring(3, 5);
+            const b = sub.color.substring(5, 7);
+            const a = sub.color.length === 9 ? sub.color.substring(7, 9) : 'ff';
+            const assA = (255 - parseInt(a, 16)).toString(16).padStart(2, '0').toUpperCase();
+            baseTags += `\\c&H${b}${g}${r}&\\1a&H${assA}&`;
+        }
+
+        if (isBgVisible) {
+            const r = sub.backgroundColor.substring(1, 3);
+            const g = sub.backgroundColor.substring(3, 5);
+            const b = sub.backgroundColor.substring(5, 7);
+            const a = sub.backgroundColor.length === 9 ? sub.backgroundColor.substring(7, 9) : 'ff';
+            const assA = (255 - parseInt(a, 16)).toString(16).padStart(2, '0').toUpperCase();
+            baseTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord4`;
+        }
+
+        // Shadow Logic
+        const sO = sub.shadowOffset ?? 2;
+        const sB = sub.shadowBlur ?? 4;
+        const sC = sub.shadowColor || '#000000cc';
+
+        if (sB > 0 || sO > 0) {
+            if (!isBgVisible) {
+                // Double layer for shadow (Projection copy)
+                const hex8 = sC.length === 9 ? sC : (sC + 'ff');
+                const sr = hex8.substring(1, 3);
+                const sg = hex8.substring(3, 5);
+                const sb = hex8.substring(5, 7);
+                const sa = hex8.substring(7, 9);
+                const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
+
+                const shX = assX + sO;
+                const shY = assY + sO;
+                
+                let ghostTags = `\\an${assAn}\\pos(${shX},${shY})\\fs${assSize}\\blur${sB * 1.5}\\shad0`;
+                ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
+                if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
+                if (rotation) ghostTags += `\\frz${rotation}`;
+
+                assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${ghostTags}}${text}\n`;
+                
+                // Primary layer
+                let primaryTags = `${baseTags}\\pos(${assX},${assY})\\blur0\\shad0`;
+                assContent += `Dialogue: 1,${start},${end},${styleName},,0,0,0,,{${primaryTags}}${text}\n`;
+            } else {
+                // Background Box shadow via \shad
+                let finalTags = `${baseTags}\\pos(${assX},${assY})\\blur${sB}\\shad${sO}`;
+                assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${finalTags}}${text}\n`;
+            }
+        } else {
+            // Simple single layer
+            let finalTags = `${baseTags}\\pos(${assX},${assY})\\shad0`;
+            assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${finalTags}}${text}\n`;
+        }
+    });
+    
+    return assContent;
+}
+
+exportAssBtn.addEventListener('click', async () => {
+    const assContent = generateAssContent();
+    const success = await ipcRenderer.invoke('save-ass', assContent);
+    if (success) console.log('Exported to ASS successfully');
+});
+
+exportVideoBtn.addEventListener('click', async () => {
+    if (!currentMediaPath) {
+        alert('Please load a media file first.');
+        return;
+    }
+    if (subtitles.length === 0) {
+        alert('Please map some subtitles first.');
+        return;
+    }
+
+    const assContent = generateAssContent();
+    
+    exportVideoBtn.disabled = true;
+    exportVideoBtn.textContent = 'Rendering...';
+    
+    // Reset Modal for new render
+    renderModal.classList.remove('hidden');
+    renderStatus.textContent = 'Preparing Render...';
+    renderProgressBar.style.width = '0%';
+    renderPercentage.textContent = '0%';
+    renderDetail.textContent = 'Initializing typography filters and FFmpeg pipeline...';
+    closeRenderModalBtn.classList.add('hidden');
+
+    try {
+        const result = await ipcRenderer.invoke('export-video', { 
+            assContent, 
+            mediaPath: currentMediaPath,
+            targetW: 1080, targetH: 1920, // Example default if needed, or pass selected
+            canvasColor: globalCanvasColor,
+            backgrounds: backgrounds
+        });
+        
+        if (result.success) {
+            renderStatus.textContent = 'Export Successful!';
+            renderProgressBar.style.width = '100%';
+            renderPercentage.textContent = '100%';
+            renderDetail.innerHTML = `<strong>Project Saved!</strong><br><br>Location:<br>${result.path}`;
+            renderDetail.style.color = '#4ade80'; // Sweet green for success
+            closeRenderModalBtn.classList.remove('hidden');
+        } else {
+            renderStatus.textContent = 'Export Failed';
+            renderDetail.textContent = 'Error: ' + result.error;
+            renderDetail.style.color = '#f87171'; // Red for error
+            closeRenderModalBtn.classList.remove('hidden');
+        }
+    } catch (e) {
+        renderStatus.textContent = 'System Error';
+        renderDetail.textContent = 'Fatal: ' + e.message;
+        renderDetail.style.color = '#f87171';
+        closeRenderModalBtn.classList.remove('hidden');
+    } finally {
+        exportVideoBtn.disabled = false;
+        exportVideoBtn.textContent = 'Export Video';
+    }
+});
+
+// NEW: Start Fresh Project
+newProjectBtn.addEventListener('click', () => {
+    if (confirm('Are you sure you want to start a new project? This will clear all current media, subtitles, and backgrounds.')) {
+        // Reset Project State
+        subtitles = [];
+        backgrounds = [];
+        markers = [];
+        undoHistory = [];
+        redoHistory = [];
+        selectedSubtitleIds = [];
+        selectedBackgroundId = null;
+        currentMediaPath = null;
+        
+        // Reset UI
+        renderSubtitleTrack();
+        renderSubtitleList();
+        renderBackgroundTrack();
+        renderMarkers();
+        renderTimelineRuler();
+        
+        // Reset Video/Audio Streams
+        mainVideo.src = '';
+        mainVideo.load();
+        
+        if (wavesurfer) {
+            wavesurfer.destroy();
+            // The container needs to be emptied because destroy doesn't always remove the root
+            document.getElementById('waveform').innerHTML = ''; 
+            initWavesurfer(); 
+        }
+        
+        currentTimeEl.textContent = '00:00.00';
+        totalDurationEl.textContent = '00:00.00';
+        
+        updatePreview(0);
+        ipcRenderer.invoke('save-subtitles', []);
+        ipcRenderer.invoke('save-backgrounds', []);
+        
+        // Inform user
+        alert('New Project Initialized. Your workspace is ready for fresh assets.');
+    }
+});
+
+closeRenderModalBtn.addEventListener('click', () => {
+    renderModal.classList.add('hidden');
+    // Reset color for next time
+    renderDetail.style.color = '';
+});
+
+
+function formatSrtTime(seconds) {
+    const date = new Date(0);
+    date.setSeconds(seconds);
+    const ms = Math.floor((seconds % 1) * 1000);
+    return date.toISOString().substr(11, 8) + ',' + ms.toString().padStart(3, '0');
+}
+
+function formatAssTime(seconds) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    const cs = Math.floor((seconds % 1) * 100);
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}.${cs.toString().padStart(2, '0')}`;
+}
+
+// -- Typography Properties Logic --
+
+let recentColors = ['#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#000000'];
+let isDraggingColor = false;
+// currentColorLayer already declared at top
+
+const layerTextBtn = document.getElementById('layer-primary');
+const layerBgBtn = document.getElementById('layer-outline');
+const layerShadowBtn = document.getElementById('layer-shadow');
+const layerHighlightBtn = document.getElementById('layer-highlight');
+const layerCanvasBtn = document.getElementById('layer-canvas');
+
+layerTextBtn.onclick = () => {
+    currentColorLayer = 'text';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+layerBgBtn.onclick = () => {
+    currentColorLayer = 'bg';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+layerShadowBtn.onclick = () => {
+    currentColorLayer = 'shadow';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+layerHighlightBtn.onclick = () => {
+    currentColorLayer = 'highlight';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+layerCanvasBtn.onclick = () => {
+    currentColorLayer = 'canvas';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+
+function updateLayerButtons() {
+    [layerTextBtn, layerBgBtn, layerShadowBtn, layerHighlightBtn, layerCanvasBtn].forEach(btn => btn.classList.remove('active'));
+    if (currentColorLayer === 'text') layerTextBtn.classList.add('active');
+    if (currentColorLayer === 'bg') layerBgBtn.classList.add('active');
+    if (currentColorLayer === 'shadow') layerShadowBtn.classList.add('active');
+    if (currentColorLayer === 'highlight') layerHighlightBtn.classList.add('active');
+    if (currentColorLayer === 'canvas') layerCanvasBtn.classList.add('active');
+}
+
+function syncPickerToActiveLayer() {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    
+    if (currentColorLayer === 'canvas') {
+        colorPicker.color.hex8String = globalCanvasColor;
+    } else if (activeSub) {
+        if (currentColorLayer === 'text') {
+            colorPicker.color.hex8String = activeSub.color || '#ffffffff';
+        } else if (currentColorLayer === 'bg') {
+            colorPicker.color.hex8String = activeSub.backgroundColor || '#00000000';
+        } else if (currentColorLayer === 'shadow') {
+            colorPicker.color.hex8String = activeSub.shadowColor || '#000000cc';
+        } else if (currentColorLayer === 'highlight') {
+            colorPicker.color.hex8String = activeSub.highlightColor || '#ffff00ff';
+        }
+    }
+}
+
+// Initialize iro.js Color Picker
+const colorPicker = new iro.ColorPicker("#color-picker-container", {
+    width: 110,
+    color: "#ffffffff",
+    padding: 0,
+    handleRadius: 6,
+    layout: [
+        { component: iro.ui.Wheel },
+        { component: iro.ui.Slider, options: { sliderType: 'value' } },
+        { component: iro.ui.Slider, options: { sliderType: 'alpha' } }
+    ]
+});
+
+colorPicker.on('input:start', () => { isDraggingColor = true; });
+
+colorPicker.on('color:change', (color) => {
+    const time = wavesurfer.getCurrentTime();
+    const hex = color.hex8String;
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (currentColorLayer === 'text') {
+        subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.color = hex; });
+        updatePreview(time);
+    } else if (currentColorLayer === 'bg') {
+        subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.backgroundColor = hex; });
+        updatePreview(time);
+    } else if (currentColorLayer === 'shadow') {
+        subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.shadowColor = hex; });
+        updatePreview(time);
+    } else if (currentColorLayer === 'highlight') {
+        subtitles.forEach(s => { 
+            if (targetSubIds.includes(s.id)) {
+                s.highlightColor = hex;
+                if (s.isRich) {
+                    // Surgical Override: Update color style in HTML spans
+                    s.text = s.text.replace(/style="color: #([0-9a-fA-F]{6});?"/gi, `style="color: ${hex.substring(0,7).toLowerCase()};"`);
+                }
+            }
+        });
+        updatePreview(time);
+    } else if (currentColorLayer === 'canvas') {
+        globalCanvasColor = hex;
+        videoContainer.style.backgroundColor = hex.substring(0, 7); // Ignore alpha for container preview
+    }
+});
+
+colorPicker.on('input:end', (color) => {
+    isDraggingColor = false;
+    const hex = color.hex8String;
+    // Snapshot
+    pushToHistory();
+    // Add to recent if not exactly first
+    if (recentColors[0] !== hex) {
+        recentColors = [hex, ...recentColors.filter(c => c !== hex)].slice(0, 10);
+        renderRecentColors();
+    }
+    ipcRenderer.invoke('save-subtitles', subtitles);
+});
+
+function renderRecentColors() {
+    colorPalette.innerHTML = '';
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeColor = activeSub ? (activeSub.color || '#ffffffff') : '';
+
+    recentColors.forEach(hex => {
+        const swatch = document.createElement('div');
+        swatch.className = 'color-swatch';
+        swatch.style.background = hex; // browser supports hex8 background natively
+        if (hex === activeColor) swatch.classList.add('selected');
+        
+        swatch.addEventListener('click', () => {
+            colorPicker.color.hex8String = hex;
+            if (activeSub) {
+                if (currentColorLayer === 'text') activeSub.color = hex;
+                else if (currentColorLayer === 'bg') activeSub.backgroundColor = hex;
+                else if (currentColorLayer === 'shadow') activeSub.shadowColor = hex;
+                
+                updatePreview(time);
+                renderRecentColors();
+                ipcRenderer.invoke('save-subtitles', subtitles);
+            }
+        });
+        
+        colorPalette.appendChild(swatch);
+    });
+}
+
+// Other Property Inputs (Batch Support)
+[subSizeInput, subSizeSlider, subFontOverride, subRotationInput, subRotationSlider, subWrapInput, subWrapSlider, subShadowOffset, subShadowBlur, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider].forEach(input => {
+    input.addEventListener('input', () => {
+        const time = wavesurfer.getCurrentTime();
+        
+        // Find which subs to update: Current selection OR active head if nothing selected
+        let targetSubIds = selectedSubtitleIds;
+        if (targetSubIds.length === 0) {
+            const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+            if (activeHead) targetSubIds = [activeHead.id];
+        }
+
+        if (targetSubIds.length > 0) {
+            subtitles.forEach(sub => {
+                if (targetSubIds.includes(sub.id)) {
+                    if (input === subSizeInput || input === subSizeSlider) {
+                        const val = parseInt(input.value);
+                        sub.fontSize = val;
+                        if (input === subSizeInput) subSizeSlider.value = val;
+                        if (input === subSizeSlider) subSizeInput.value = val;
+                    }
+                    if (input === subRotationInput || input === subRotationSlider) {
+                        const val = parseInt(input.value);
+                        sub.rotation = val;
+                        if (input === subRotationInput) subRotationSlider.value = val;
+                        if (input === subRotationSlider) subRotationInput.value = val;
+                    }
+                    if (input === subWrapInput || input === subWrapSlider) {
+                        const val = parseInt(input.value);
+                        sub.wrapWidth = val;
+                        if (input === subWrapInput) subWrapSlider.value = val;
+                        if (input === subWrapSlider) subWrapInput.value = val;
+                    }
+                    if (input === subFontOverride) sub.fontOverride = input.value;
+                    if (input === subShadowOffset) sub.shadowOffset = parseInt(input.value);
+                    if (input === subShadowBlur) sub.shadowBlur = parseInt(input.value);
+
+                    if (input === subPosXInput || input === subPosXSlider) {
+                        const val = parseFloat(input.value);
+                        sub.x = val;
+                        if (input === subPosXInput) subPosXSlider.value = val;
+                        if (input === subPosXSlider) subPosXInput.value = val.toFixed(1);
+                    }
+                    if (input === subPosYInput || input === subPosYSlider) {
+                        const val = parseFloat(input.value);
+                        sub.y = val;
+                        if (input === subPosYInput) subPosYSlider.value = val;
+                        if (input === subPosYSlider) subPosYInput.value = val.toFixed(1);
+                    }
+                }
+            });
+            updatePreview(time);
+        }
+    });
+
+    input.addEventListener('change', () => {
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    });
+});
+resetRotationBtn.addEventListener('click', () => {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    if (activeSub) {
+        activeSub.rotation = 0;
+        subRotationInput.value = 0;
+        subRotationSlider.value = 0;
+        updatePreview(time);
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+// Export Video with Progress
+exportVideoBtn.addEventListener('click', async () => {
+    if (subtitles.length === 0) return;
+    
+    // Show Modal
+    renderModal.classList.remove('hidden');
+    renderProgressBar.style.width = '0%';
+    renderPercentage.textContent = '0%';
+    renderStatus.textContent = 'Preparing Render...';
+    renderDetail.textContent = 'FFmpeg is starting the encoding process.';
+    closeRenderModalBtn.classList.add('hidden');
+
+    const assContent = generateAssContent();
+    const ratioVal = aspectRatioSelector.value;
+    let targetW = 1920, targetH = 1080;
+    if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
+    else if (ratioVal === '1/1') { targetW = 1080; targetH = 1080; }
+    else if (ratioVal === '4/5') { targetW = 1080; targetH = 1350; }
+
+    const result = await ipcRenderer.invoke('export-video', assContent, currentMediaPath, targetW, targetH, globalCanvasColor, currentBgImagePath, currentBgPosX, currentBgPosY, backgrounds);
+    
+    if (result.success) {
+        renderStatus.textContent = 'Render Complete!';
+        renderProgressBar.style.width = '100%';
+        renderPercentage.textContent = '100%';
+        renderDetail.textContent = `Video saved to: ${result.path}`;
+    } else {
+        renderStatus.textContent = 'Render Failed';
+        renderProgressBar.style.backgroundColor = '#ff4b4b';
+        renderDetail.textContent = `Error: ${result.error || 'Unknown error'}`;
+    }
+    closeRenderModalBtn.classList.remove('hidden');
+});
+
+closeRenderModalBtn.addEventListener('click', () => {
+    renderModal.classList.add('hidden');
+    renderProgressBar.style.backgroundColor = ''; // Reset color
+});
+
+ipcRenderer.on('render-progress', (event, timeStr) => {
+    const elapsed = parseTimeStr(timeStr);
+    const total = wavesurfer.getDuration();
+    if (total > 0) {
+        const percent = Math.min(100, Math.round((elapsed / total) * 100));
+        renderProgressBar.style.width = `${percent}%`;
+        renderPercentage.textContent = `${percent}%`;
+        renderTimeStat.textContent = `${timeStr} / ${formatTime(total)}`;
+        renderStatus.textContent = 'Rendering...';
+        renderDetail.textContent = 'Processing frame data and applying typography filters.';
+    }
+});
+
+function parseTimeStr(timeStr) {
+    const parts = timeStr.split(':');
+    if (parts.length !== 3) return 0;
+    const h = parseFloat(parts[0]);
+    const m = parseFloat(parts[1]);
+    const s = parseFloat(parts[2]);
+    return h * 3600 + m * 60 + s;
+}
+
+// History Utility
+function pushToHistory() {
+    // Only save if different from last
+    const current = JSON.stringify({ subs: subtitles, bgs: backgrounds });
+    if (undoStack.length > 0 && undoStack[undoStack.length - 1] === current) return;
+    
+    undoStack.push(current);
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack = []; 
+    updateHistoryButtons();
+}
+
+function undoActions() {
+    if (undoStack.length === 0) return;
+    redoStack.push(JSON.stringify({ subs: subtitles, bgs: backgrounds }));
+    const data = JSON.parse(undoStack.pop());
+    subtitles = data.subs;
+    backgrounds = data.bgs;
+    updateAfterHistoryChange();
+}
+
+function redoActions() {
+    if (redoStack.length === 0) return;
+    undoStack.push(JSON.stringify({ subs: subtitles, bgs: backgrounds }));
+    const data = JSON.parse(redoStack.pop());
+    subtitles = data.subs;
+    backgrounds = data.bgs;
+    updateAfterHistoryChange();
+}
+
+function updateAfterHistoryChange() {
+    const time = wavesurfer.getCurrentTime();
+    updatePreview(time);
+    renderSubtitleList();
+    renderSubtitleTrack();
+    renderBackgroundTrack();
+    updateHistoryButtons();
+    ipcRenderer.invoke('save-subtitles', subtitles);
+    ipcRenderer.invoke('save-backgrounds', backgrounds);
+}
+
+function updateHistoryButtons() {
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+}
+
+undoBtn.onclick = undoActions;
+redoBtn.onclick = redoActions;
+
+// Alignment Listeners
+['left', 'center', 'right'].forEach(align => {
+    const btn = document.getElementById(`sub-align-${align}`);
+    if (btn) {
+        btn.onclick = () => {
+            const time = wavesurfer.getCurrentTime();
+            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            
+            // Batch Selection Check
+            const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
+            if (targetIds.length === 0) return;
+
+            pushToHistory();
+            subtitles.forEach(s => {
+                if (targetIds.includes(s.id)) {
+                    s.textAlign = align;
+                }
+            });
+            
+            updatePreview(time);
+            ipcRenderer.invoke('save-subtitles', subtitles);
+        };
+    }
+});
+
+// 3x3 Grid Positioning Listeners
+const anchorPoints = {
+    'pos-tl': { x: 10, y: 10, align: 'left' },
+    'pos-tc': { x: 50, y: 10, align: 'center' },
+    'pos-tr': { x: 90, y: 10, align: 'right' },
+    'pos-ml': { x: 10, y: 50, align: 'left' },
+    'pos-mc': { x: 50, y: 50, align: 'center' },
+    'pos-mr': { x: 90, y: 50, align: 'right' },
+    'pos-bl': { x: 10, y: 90, align: 'left' },
+    'pos-bc': { x: 50, y: 90, align: 'center' },
+    'pos-br': { x: 90, y: 90, align: 'right' }
+};
+
+Object.keys(anchorPoints).forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) {
+        btn.onclick = () => {
+            const time = wavesurfer.getCurrentTime();
+            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            
+            const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
+            if (targetIds.length === 0) return;
+
+            const config = anchorPoints[id];
+            pushToHistory();
+            
+            subtitles.forEach(s => {
+                if (targetIds.includes(s.id)) {
+                    s.x = config.x;
+                    s.y = config.y;
+                    s.textAlign = config.align;
+                }
+            });
+
+            // Sync UI Inputs for the primary/active one
+            subPosXInput.value = config.x;
+            subPosXSlider.value = config.x;
+            subPosYInput.value = config.y;
+            subPosYSlider.value = config.y;
+            
+            updatePreview(time);
+            ipcRenderer.invoke('save-subtitles', subtitles);
+        };
+    }
+});
+
+// Initial Setup
+document.addEventListener('DOMContentLoaded', async () => {
+    initWavesurfer();
+    await initFonts();
+    
+    // Load last session config
+    const config = await ipcRenderer.invoke('get-config');
+    if (config) {
+        if (config.lastFile) {
+            loadMedia(config.lastFile);
+        }
+        if (config.lastFont) {
+            fontSelector.value = config.lastFont;
+            previewText.style.fontFamily = config.lastFont;
+        }
+        if (config.subtitles) {
+            subtitles = config.subtitles;
+            renderSubtitleList();
+            renderSubtitleTrack();
+        }
+        if (config.markers) {
+            markers = config.markers;
+            // Markers will be rendered when wavesurfer is ready
+        }
+        if (config.markersVisible === false) {
+            markerLayer.classList.add('hidden');
+            toggleMarkersBtn.textContent = 'Show Markers';
+        } else {
+            toggleMarkersBtn.textContent = 'Hide Markers';
+        }
+        if (config.projectAssets) {
+            projectAssets = config.projectAssets;
+            renderProjectAssets();
+        }
+        if (config.backgrounds) {
+            backgrounds = config.backgrounds;
+            // Backgrounds will be rendered when wavesurfer is ready (since it needs duration)
+        }
+    }
+    updateCanvasSize();
+});
+
+async function initFonts() {
+    try {
+        const fonts = await ipcRenderer.invoke('get-assets-fonts');
+        if (!fonts || fonts.length === 0) return;
+
+        let styleStr = '';
+        fonts.forEach(f => {
+            styleStr += `@font-face { font-family: "${f.name}"; src: url("file://${f.path.replace(/\\/g, '/')}"); }\n`;
+        });
+
+        const oldStyle = document.getElementById('dynamic-fonts-style');
+        if (oldStyle) oldStyle.remove();
+
+        const style = document.createElement('style');
+        style.id = 'dynamic-fonts-style';
+        style.textContent = styleStr;
+        document.head.appendChild(style);
+
+        const updateSelector = (selector, isOverride = false) => {
+            if (!selector) return;
+            const current = selector.value;
+            selector.innerHTML = '';
+
+            if (isOverride) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = '(Global Default)';
+                selector.appendChild(opt);
+            }
+
+            const sysOpt = document.createElement('option');
+            sysOpt.value = 'system-ui';
+            sysOpt.textContent = 'System UI';
+            selector.appendChild(sysOpt);
+
+            fonts.forEach(f => {
+                const opt = document.createElement('option');
+                opt.value = f.name;
+                opt.textContent = f.name;
+                selector.appendChild(opt);
+            });
+            selector.value = current;
+        };
+
+        updateSelector(fontSelector);
+        updateSelector(subFontOverride, true);
+    } catch (e) {
+        console.error('Failed to init fonts', e);
+    }
+}
+
+async function loadMedia(filePath) {
+    const ext = filePath.split('.').pop().toLowerCase();
+    const videoExtensions = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
+    
+    isVideo = videoExtensions.includes(ext);
+    
+    if (isVideo) {
+        mainVideo.src = `file://${filePath}`;
+        mainVideo.classList.add('visible');
+        mainVideo.muted = true; // Mute video to let Wavesurfer handle audio
+    } else {
+        mainVideo.src = '';
+        mainVideo.classList.remove('visible');
+    }
+    
+    wavesurfer.load(filePath);
+    currentMediaPath = filePath;
+}

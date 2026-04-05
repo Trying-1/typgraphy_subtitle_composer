@@ -1,0 +1,25 @@
+[Script Info]
+Title: JSON to ASS Conversion
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:08.00,Default,,0,0,0,,Always manipulate your friends, not because you are evil, but because they are already manipulating you.
+Dialogue: 0,0:00:08.00,0:00:14.00,Default,,0,0,0,,Every friendship is a quiet contest of influence, leverage, and positioning.
+Dialogue: 0,0:00:14.00,0:00:19.00,Default,,0,0,0,,Some play it openly. Others hide it behind loyalty and time.
+Dialogue: 0,0:00:19.00,0:00:24.00,Default,,0,0,0,,Friends are the only people close enough to collect information without resistance.
+Dialogue: 0,0:00:24.00,0:00:29.00,Default,,0,0,0,,They study your habits, they test your reactions, they probe your limits.
+Dialogue: 0,0:00:29.00,0:00:33.00,Default,,0,0,0,,And if they are hidden enemies, they are doing this constantly.
+Dialogue: 0,0:00:33.00,0:00:37.00,Default,,0,0,0,,Loyalty that is never challenged is never proven.
+Dialogue: 0,0:00:37.00,0:00:42.00,Default,,0,0,0,,Machiavelli said men are quicker to betray those who trust them than those who fear them.
+Dialogue: 0,0:00:42.00,0:00:46.00,Default,,0,0,0,,Manipulation is not an action, it is a constant condition.
+Dialogue: 0,0:00:46.00,0:00:53.00,Default,,0,0,0,,Pressure reveals intent, resistance exposes alignment, resentment exposes threat.
+Dialogue: 0,0:00:53.00,0:00:56.00,Default,,0,0,0,,A friend who endures manipulation proves loyalty.
+Dialogue: 0,0:00:56.00,0:01:00.00,Default,,0,0,0,,A friend who breaks under it exposes what he always was.
+Dialogue: 0,0:01:00.00,0:01:07.00,Default,,0,0,0,,Friendship without manipulation is blindness, and blindness is how enemies survive close enough to strife.

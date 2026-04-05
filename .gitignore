@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build and logs
+dist/
+release/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment and personal
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# IDE and Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Project Specific
+watermarked/
+.venv/
+config.json
+.DS_Store
+
+# Large Assets (optional toggle)
+# assets/

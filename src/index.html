@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Subtitle Composer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Pane: Preview -->
+        <div id="preview-pane" class="pane top-row-pane">
+            <!-- Left Half: Mapped Timeline (List) -->
+            <div class="mapped-timeline-section sidebar-tabs">
+                <div class="tab-header">
+                    <button class="tab-btn" data-tab="subtitles-tab">Subtitles</button>
+                    <button class="tab-btn active" data-tab="design-tab">Design</button>
+                    <button class="tab-btn" data-tab="presets-tab">Presets</button>
+                    <button class="tab-btn" data-tab="resources-tab">Resources</button>
+                    <button class="tab-btn" data-tab="project-tab">Project</button>
+                </div>
+                
+                <!-- Tab 1: Subtitles List -->
+                <div id="subtitles-tab" class="tab-panel">
+                    <div class="section-actions-row">
+                        <button id="clear-subtitles-btn" class="btn small danger">Clear All</button>
+                    </div>
+                    <div id="subtitle-list" class="subtitle-list">
+                        <!-- Mapped subtitles will appear here -->
+                    </div>
+                </div>
+                
+                <!-- Tab 2: Design (Active Subtitle Styling) -->
+                <div id="design-tab" class="tab-panel active">
+                    <div id="sub-props-panel" class="typography-controls-sidebar">
+                        <div class="section-actions-row">
+                            <span class="help-text-small">Active Subtitle Styling</span>
+                        </div>
+                        
+                        <div class="control-group position-group">
+                            <label>Pos X: </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-pos-x-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                <input type="number" id="sub-pos-x" value="50" min="0" max="100" step="0.1" title="X Position (%)">
+                            </div>
+                        </div>
+                        <div class="control-group position-group">
+                            <label>Pos Y: </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-pos-y-slider" min="0" max="100" value="80" class="size-slider" step="0.1">
+                                <input type="number" id="sub-pos-y" value="80" min="0" max="100" step="0.1" title="Y Position (%)">
+                            </div>
+                        </div>
+
+                        <div class="control-group picker-group">
+                            <div class="section-actions-row compact-tabs">
+                                <button class="mini-tab-btn active" id="layer-primary">Text Color</button>
+                                <button class="mini-tab-btn" id="layer-outline">BG Color</button>
+                                <button class="mini-tab-btn" id="layer-shadow">Shadow Color</button>
+                                <button class="mini-tab-btn" id="layer-highlight">Highlight Color</button>
+                                <button class="mini-tab-btn" id="layer-canvas">Canvas Color</button>
+                            </div>
+                            <div class="color-picker-wrapper">
+                                <div id="color-picker-container"></div>
+                            </div>
+                        </div>
+                        
+                        <div class="control-group size-group">
+                            <label>Size: </label>
+                            <div class="size-controls-stack">
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-size-slider" min="10" max="300" value="32" class="size-slider">
+                                    <input type="number" id="sub-size" value="32" min="10" max="300" title="Font Size">
+                                </div>
+                                <div class="recent-colors">
+                                    <div style="font-size: 11px; color:#888; margin-bottom:4px;">Recent:</div>
+                                    <div id="color-palette" class="color-palette"></div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="control-group rotation-group">
+                            <label>Rotation: </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
+                                <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
+                                <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
+                            </div>
+                        </div>
+
+                        <div class="control-group wrap-group">
+                            <label>Wrap Width (%): </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-wrap-slider" min="10" max="100" value="95" class="size-slider">
+                                <input type="number" id="sub-wrap" value="95" min="10" max="100" title="Wrap Width (%)">
+                            </div>
+                        </div>
+                        <div class="control-group">
+                            <label>Shadow: </label>
+                            <div class="size-controls-stack">
+                                <div class="size-inputs-row">
+                                    <span class="help-text-mini">D:</span>
+                                    <input type="range" id="sub-shadow-offset" min="0" max="100" value="2" class="size-slider">
+                                    <span class="help-text-mini">B:</span>
+                                    <input type="range" id="sub-shadow-blur" min="0" max="50" value="4" class="size-slider">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="control-group">
+                            <label>Font: </label>
+                            <select id="sub-font-override" class="select-small">
+                                <!-- Populated dynamically from project assets -->
+                            </select>
+                        </div>
+                        <div class="control-group">
+                            <label>Anchor Point: </label>
+                            <div class="alignment-grid">
+                                <button id="pos-tl" class="grid-point" title="Top Left"></button>
+                                <button id="pos-tc" class="grid-point" title="Top Center"></button>
+                                <button id="pos-tr" class="grid-point" title="Top Right"></button>
+                                <button id="pos-ml" class="grid-point" title="Middle Left"></button>
+                                <button id="pos-mc" class="grid-point" title="Middle Center"></button>
+                                <button id="pos-mr" class="grid-point" title="Middle Right"></button>
+                                <button id="pos-bl" class="grid-point" title="Bottom Left"></button>
+                                <button id="pos-bc" class="grid-point" title="Bottom Center"></button>
+                                <button id="pos-br" class="grid-point" title="Bottom Right"></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab 3: Presets Library -->
+                <div id="presets-tab" class="tab-panel">
+                    <div class="presets-library">
+                        <p class="help-text">Save and apply aesthetic looks.</p>
+                        <div class="style-preset-card">
+                            <span>Standard Caption</span>
+                            <button class="btn small">Apply</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab 5: Resources (Media Asset Library) -->
+                <div id="resources-tab" class="tab-panel">
+                    <div class="resources-panel">
+                        <div class="control-group">
+                            <label>Media Imports</label>
+                            <p class="help-text">Build your project library here.</p>
+                            <div class="action-grid" style="grid-template-columns: 1fr 1fr 1fr;">
+                                <button id="resource-add-assets-btn" class="btn small primary">Add Images</button>
+                                <div style="position:relative; width:100%; height:100%;">
+                                    <button class="btn small primary" style="width:100%; pointer-events:none;">Add Color</button>
+                                    <input type="color" id="resource-add-color-input" style="position:absolute; top:0; left:0; width:100%; height:100%; opacity:0; cursor:pointer;">
+                                </div>
+                                <button id="resource-clear-assets-btn" class="btn small danger">Clear All</button>
+                            </div>
+                        </div>
+
+
+
+                        <div class="control-group">
+                            <label>Background Assets</label>
+                            <div id="assets-list" class="assets-grid" style="max-height: 250px; overflow-y: auto; margin-bottom: 12px;">
+                                <!-- Background images used in project will appear here -->
+                            </div>
+                        </div>
+
+                        <div class="control-group" style="padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
+                            <label>Insertion Logic</label>
+                            <div style="display: flex; flex-direction: column; gap: 10px;">
+                                <div style="display: flex; flex-direction: column; gap: 4px;">
+                                    <span class="help-text-mini">Duration (seconds):</span>
+                                    <input type="number" id="asset-default-dur" value="3.0" step="0.1" class="size-input" style="width: 100%;">
+                                </div>
+                                <button id="asset-add-playhead-btn" class="btn small action-btn primary" title="Add selected asset at current playhead">Add to Playhead</button>
+                                <button id="asset-fill-timeline-btn" class="btn small action-btn" title="Fill entire project timeline with selected asset">Fill Entire Project</button>
+                                <span id="asset-selection-status" class="help-text-mini" style="opacity: 0.6; font-style: italic; margin-top: 2px;">Select asset above...</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Tab 4: Project Management (Files & Export) -->
+                <div id="project-tab" class="tab-panel">
+                    <div class="project-tab-content">
+                        <div class="control-group">
+                            <label>Project Actions</label>
+                            <div class="action-grid">
+                                <button id="new-project-btn" class="btn small action-btn danger">New Project</button>
+                                <button id="load-video-btn" class="btn small action-btn">Load Video</button>
+                                <button id="load-audio-btn" class="btn small action-btn">Load Audio</button>
+                                <button id="load-bg-image-btn" class="btn small action-btn" title="Set Background Image">Set BG</button>
+                                <button id="import-subtitles-btn" class="btn small action-btn" title="Import JSON or SRT data">Import Subs</button>
+                                <button id="clear-bg-image-btn" class="btn small action-btn" title="Remove Background Image">Clear BG</button>
+                            </div>
+                            <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px;">
+                                <input type="checkbox" id="import-overwrite-styles" checked style="cursor: pointer;">
+                                <label for="import-overwrite-styles" class="help-text-mini" style="margin: 0; cursor: pointer; color: #aaa;">Overwrite .ASS Styles on Import</label>
+                            </div>
+                        </div>
+
+                        <div id="bg-pos-controls" class="control-group hidden">
+                            <label>Background Alignment (%)</label>
+                            <div class="size-inputs-row">
+                                <span class="help-text-mini">X</span>
+                                <input type="range" id="bg-pos-x" min="0" max="100" value="50" class="size-slider">
+                                <span class="help-text-mini">Y</span>
+                                <input type="range" id="bg-pos-y" min="0" max="100" value="50" class="size-slider">
+                            </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>History</label>
+                            <div class="action-grid">
+                                <button id="undo-btn" class="btn small action-btn" title="Undo (Ctrl+Z)">↶ Undo</button>
+                                <button id="redo-btn" class="btn small action-btn" title="Redo (Ctrl+Y)">↷ Redo</button>
+                            </div>
+                        </div>
+                        
+                        <div class="control-group">
+                            <label>Export Files</label>
+                            <div class="action-grid">
+                                <button id="export-srt-btn" class="btn small primary action-btn">Export .SRT</button>
+                                <button id="export-ass-btn" class="btn small primary action-btn">Export .ASS</button>
+                            </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>Final Rendering</label>
+                            <button id="export-video-btn" class="btn small primary btn-glow full-width-btn" title="Render video with subtitles">Export Video</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Resizer Handle -->
+            <div id="sidebar-resizer" class="resizer-v"></div>
+
+            <!-- Right Half: Video Preview Viewport -->
+            <div id="preview-viewport" class="preview-viewport">
+                <div id="video-container" class="video-container">
+                    <video id="main-video" class="main-video"></video>
+                    <div id="subtitle-overlay" class="subtitle-overlay">
+                        <div id="preview-text"></div>
+                    </div>
+                    <div class="safe-area-guide"></div>
+                </div>
+
+                <!-- Floating Zoom Controls -->
+                <div class="canvas-zoom-controls">
+                    <button id="canvas-zoom-out" class="mini-tool-btn" title="Zoom Out (Ctrl + Scroll)">-</button>
+                    <span id="canvas-zoom-value" class="zoom-percent">100%</span>
+                    <button id="canvas-zoom-in" class="mini-tool-btn" title="Zoom In (Ctrl + Scroll)">+</button>
+                    <button id="canvas-zoom-reset" class="mini-tool-btn" title="Fit to Screen (Ctrl + 0)">Fit</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Horizontal Timeline Resizer -->
+        <div id="timeline-resizer" class="resizer-h"></div>
+
+        <!-- Controls Bar -->
+        <div class="controls-bar">
+            <!-- File Controls moved to Sidebar Tab -->
+            <div class="playback-controls">
+                <button id="play-pause-btn" class="btn circle">▶</button>
+                <span id="current-time">00:00.00</span> / <span id="total-duration">00:00.00</span>
+            </div>
+            <div class="settings-controls">
+                <span class="ctrl-label">Ratio:</span>
+                <select id="aspect-ratio-selector" class="select-small">
+                    <option value="16/9">16:9</option>
+                    <option value="9/16" selected>9:16</option>
+                    <option value="1/1">1:1</option>
+                    <option value="4/5">4:5</option>
+                </select>
+                <span class="ctrl-label">Font:</span>
+                <select id="font-selector" class="select-small">
+                    <!-- Populated dynamically from project assets -->
+                </select>
+                <label for="zoom-slider">Zoom:</label>
+                <input type="range" id="zoom-slider" min="1" max="1000" value="500">
+                <button id="toggle-markers-btn" class="btn small" title="Toggle Markers Visibility">Show Markers</button>
+                <button id="clear-markers-btn" class="btn small" title="Clear All Markers">Clear Markers</button>
+            </div>
+        </div>
+
+        <!-- Bottom Pane: Timeline & Transcription -->
+        <div id="timeline-pane" class="pane bottom-pane">
+            <div id="timeline-container">
+                <!-- Scrollable wrapper for all timeline elements to keep them in sync -->
+                <div id="timeline-scroll-wrapper" class="timeline-scroll-wrapper">
+                    <div id="timeline-ruler" class="timeline-ruler">
+                        <!-- Timestamps will be rendered here -->
+                    </div>
+                    <div id="waveform-container">
+                        <div id="waveform"></div>
+                    </div>
+                    <div id="subtitle-track-container" class="subtitle-track-container">
+                        <div id="subtitle-track" class="subtitle-track">
+                            <!-- Subtitle blocks will be rendered here -->
+                        </div>
+                    </div>
+                    <div id="background-track-container" class="subtitle-track-container bg-track-container">
+                        <div id="background-track" class="subtitle-track bg-track">
+                            <div id="ghost-block" class="ghost-block hidden"></div>
+                            <!-- Background blocks will be rendered here -->
+                        </div>
+                    </div>
+                    <div id="marker-layer" class="marker-layer">
+                        <!-- Markers will be rendered here -->
+                    </div>
+        </div>
+    </div>
+    
+    <!-- Render Progress Modal -->
+    <div id="render-modal" class="modal-overlay hidden">
+        <div class="modal-content render-content">
+            <h2 id="render-status">Preparing Render...</h2>
+            <div class="progress-container">
+                <div id="render-progress-bar" class="progress-bar"></div>
+            </div>
+            <div class="progress-stats">
+                <span id="render-percentage">0%</span>
+                <span id="render-time-stat">00:00 / 00:00</span>
+            </div>
+            <p id="render-detail">FFmpeg is encoding your typography video.</p>
+            <div class="modal-actions">
+                <button id="close-render-modal-btn" class="btn primary hidden">Fantastic!</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="renderer.js"></script>
+</body>
+</html>
