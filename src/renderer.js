@@ -8,6 +8,9 @@ let markers = [];
 let currentStartTime = null;
 let isVideo = false;
 let currentMediaPath = '';
+let currentVideoPath = '';
+let currentAudioPath = '';
+let currentSubPath = '';
 let isDraggingText = false;
 let isScalingText = false;
 let isRotatingText = false;
@@ -48,7 +51,8 @@ const totalDurationEl = document.getElementById('total-duration');
 const zoomSlider = document.getElementById('zoom-slider');
 const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
 const clearMarkersBtn = document.getElementById('clear-markers-btn');
-const fontSelector = document.getElementById('font-selector');
+let projectDefaultFont = 'Arial';
+const fontSelector = { value: 'Arial', addEventListener: () => {} }; // Mock for internal compatibility if needed, or better, refactor it out
 const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
 const clearSubtitlesBtn = document.getElementById('clear-subtitles-btn');
 const timelineContainer = document.getElementById('timeline-container');
@@ -59,7 +63,8 @@ const subtitleTrackContainer = document.getElementById('subtitle-track-container
 const timelineScrollWrapper = document.getElementById('timeline-scroll-wrapper');
 const subtitleList = document.getElementById('subtitle-list');
 const previewText = document.getElementById('preview-text');
-const subFontOverride = document.getElementById('sub-font-override');
+const previewWrapBox = document.getElementById('preview-wrap-box');
+const subFontOverride = document.getElementById('sub-font-chips');
 const mainVideo = document.getElementById('main-video');
 const videoContainer = document.getElementById('video-container');
 const subPropsPanel = document.getElementById('sub-props-panel');
@@ -72,8 +77,13 @@ const subPosXInput = document.getElementById('sub-pos-x');
 const subPosXSlider = document.getElementById('sub-pos-x-slider');
 const subPosYInput = document.getElementById('sub-pos-y');
 const subPosYSlider = document.getElementById('sub-pos-y-slider');
-const subShadowOffset = document.getElementById('sub-shadow-offset');
+const subShadowX = document.getElementById('sub-shadow-x');
+const subShadowXInput = document.getElementById('sub-shadow-x-input');
+const subShadowY = document.getElementById('sub-shadow-y');
+const subShadowYInput = document.getElementById('sub-shadow-y-input');
 const subShadowBlur = document.getElementById('sub-shadow-blur');
+const subShadowBlurInput = document.getElementById('sub-shadow-blur-input');
+const subShadowEnabled = document.getElementById('sub-shadow-enabled');
 const subWrapInput = document.getElementById('sub-wrap');
 const subWrapSlider = document.getElementById('sub-wrap-slider');
 const colorPalette = document.getElementById('color-palette');
@@ -110,14 +120,20 @@ const assetFillBtn = document.getElementById('asset-fill-timeline-btn');
 const assetAddPlayheadBtn = document.getElementById('asset-add-playhead-btn');
 const assetStatusEl = document.getElementById('asset-selection-status');
 const importOverwriteToggle = document.getElementById('import-overwrite-styles');
+const animEntranceChips = document.getElementById('anim-entrance-chips');
+const animDurationSlider = document.getElementById('anim-duration-slider');
+const animDurationInput = document.getElementById('anim-duration');
+const animKaraokePop = document.getElementById('anim-karaoke-pop');
 let selectedAssetPath = null;
 const resourceAddAssetsBtn = document.getElementById('resource-add-assets-btn');
 const resourceAddColorInput = document.getElementById('resource-add-color-input');
 const resourceClearAssetsBtn = document.getElementById('resource-clear-assets-btn');
 const ghostBlock = document.getElementById('ghost-block');
+const importFontBtn = document.getElementById('import-font-btn');
 
 
 // Mouse Interaction Logic
+
 previewText.addEventListener('mousedown', (e) => {
     pushToHistory(); // Snapshot before change
     if (isSKeyPressed) {
@@ -469,27 +485,60 @@ function updatePreview(time) {
         const canvasH = videoContainer.offsetHeight;
         const fontScale = canvasH / playResY;
         const finalFontSize = (activeSub.fontSize || 50) * fontScale;
-        const finalPadding = (activeSub.backgroundColor ? 12 : 0) * fontScale;
+        
+        // Background Padding: Matching ASS Outline (Default style uses 4 for boxes)
+        const outlinePixels = 4 * fontScale;
+        const finalPadding = (activeSub.backgroundColor ? 12 : 0) * fontScale; // Keep some extra for visual "wow" but aware of metrics
 
-        previewText.style.padding = `${4 * fontScale}px ${finalPadding}px`;
+        previewText.style.padding = `${outlinePixels}px ${outlinePixels * 2}px`;
         previewText.style.fontSize = `${finalFontSize}px`;
         
-        // Wrap Width Logic
+        // Wrap Width Logic (Margin-Based Parity)
         const wrapPercent = activeSub.wrapWidth || 95;
-        previewText.style.maxWidth = `${wrapPercent}%`;
+        const totalGap = 100 - wrapPercent;
+        const textAlign = activeSub.textAlign || 'center';
         
-        previewText.style.fontFamily = activeSub.fontOverride || fontSelector.value;
+        // Clear previous styles
+        previewWrapBox.style.padding = '0';
+        previewText.style.alignSelf = 'center';
+        previewText.style.maxWidth = '100%';
+
+        if (textAlign === 'center') {
+            previewWrapBox.style.paddingLeft = `${totalGap / 2}%`;
+            previewWrapBox.style.paddingRight = `${totalGap / 2}%`;
+            previewText.style.alignSelf = 'center';
+        } else if (textAlign === 'left') {
+            previewWrapBox.style.paddingRight = `${totalGap}%`;
+            previewText.style.alignSelf = 'flex-start';
+        } else if (textAlign === 'right') {
+            previewWrapBox.style.paddingLeft = `${totalGap}%`;
+            previewText.style.alignSelf = 'flex-end';
+        }
+
+        // Vertical Positioning
+        const posY = activeSub.y !== undefined ? activeSub.y : 90;
+        previewWrapBox.style.justifyContent = 'flex-start'; // We'll use top offset for better precision
+        previewText.style.top = `${posY}%`;
+        previewText.style.left = `${activeSub.x !== undefined ? activeSub.x : 50}%`;
+        previewText.style.transform = `translate(-50%, -50%) rotate(${activeSub.rotation || 0}deg)`;
+        previewText.style.position = 'absolute'; // Keep it absolute for precise X/Y drag behavior
+        
+        previewText.style.fontFamily = activeSub.fontOverride || projectDefaultFont;
         
         const rotation = activeSub.rotation || 0;
 
         // Shadow Properties (Scaled for Preview)
-        const sO = activeSub.shadowOffset ?? 2;
-        const sB = activeSub.shadowBlur ?? 4;
+        const isShadowEnabled = activeSub.shadowEnabled ?? true;
+        const sx = isShadowEnabled ? (activeSub.shadowX ?? 2) : 0;
+        const sy = isShadowEnabled ? (activeSub.shadowY ?? 2) : 0;
+        const sB = isShadowEnabled ? (activeSub.shadowBlur ?? 4) : 0;
         const sC = activeSub.shadowColor || '#000000cc';
         
-        const finalShadowOffset = sO * fontScale;
+        const finalShadowX = sx * fontScale;
+        const finalShadowY = sy * fontScale;
         const finalShadowBlur = sB * fontScale;
-        previewText.style.textShadow = `${finalShadowOffset}px ${finalShadowOffset}px ${finalShadowBlur}px ${sC}`;
+        
+        previewText.style.textShadow = isShadowEnabled ? `${finalShadowX}px ${finalShadowY}px ${finalShadowBlur}px ${sC}` : 'none';
         
         const subAlign = activeSub.textAlign || 'center';
         previewText.style.textAlign = subAlign;
@@ -498,11 +547,32 @@ function updatePreview(time) {
         if (subAlign === 'left') tx = '0%';
         else if (subAlign === 'right') tx = '-100%';
 
+        let ty = '-50%';
+        if (activeSub.x === undefined || activeSub.y === undefined) ty = '0';
+
+        // Set CSS variables for animation parity
+        previewText.style.setProperty('--tx', tx);
+        previewText.style.setProperty('--ty', ty);
+        previewText.style.setProperty('--tr', `${rotation}deg`);
+
+        // Animation logic
+        const entranceEffect = activeSub.entranceEffect || 'none';
+        const animDuration = activeSub.animDuration || 300;
+        const elapsed = (time - activeSub.start) * 1000; // ms
+
+        // Reset animation state
+        previewText.style.animation = 'none';
+        previewText.offsetHeight; // force reflow
+
+        if (entranceEffect !== 'none' && elapsed >= 0 && elapsed <= animDuration + 100) {
+            previewText.style.animation = `anim-${entranceEffect} ${animDuration}ms ease-out forwards`;
+        }
+
         if (activeSub.x !== undefined && activeSub.y !== undefined) {
             previewText.style.left = `${activeSub.x}%`;
             previewText.style.top = `${activeSub.y}%`;
             previewText.style.bottom = 'auto';
-            previewText.style.transform = `translate(${tx}, -50%) rotate(${rotation}deg)`;
+            previewText.style.transform = `translate(${tx}, ${ty}) rotate(${rotation}deg)`;
         } else {
             previewText.style.left = '50%';
             previewText.style.top = 'auto';
@@ -558,14 +628,19 @@ function updatePreview(time) {
 
         if (document.activeElement !== subSizeInput && 
             document.activeElement !== subSizeSlider &&
-            document.activeElement !== subFontOverride &&
             !isDraggingColor) { 
             
             syncPickerToActiveLayer();
             
             subSizeInput.value = activeSub.fontSize || 32;
             subSizeSlider.value = activeSub.fontSize || 32;
-            subFontOverride.value = activeSub.fontOverride || '';
+            
+            // Sync Font Chips
+            const activeFont = activeSub.fontOverride || '';
+            subFontOverride.querySelectorAll('.font-chip').forEach(c => {
+                c.classList.toggle('active', c.dataset.value === activeFont);
+            });
+
             subPosXInput.value = (activeSub.x ?? 50).toFixed(1);
             subPosXSlider.value = activeSub.x ?? 50;
             subPosYInput.value = (activeSub.y ?? 80).toFixed(1);
@@ -574,6 +649,24 @@ function updatePreview(time) {
             subWrapInput.value = activeSub.wrapWidth || 95;
             subWrapSlider.value = activeSub.wrapWidth || 95;
             
+            subShadowX.value = activeSub.shadowX ?? (activeSub.shadowOffset ?? 2);
+            subShadowXInput.value = activeSub.shadowX ?? (activeSub.shadowOffset ?? 2);
+            subShadowY.value = activeSub.shadowY ?? (activeSub.shadowOffset ?? 2);
+            subShadowYInput.value = activeSub.shadowY ?? (activeSub.shadowOffset ?? 2);
+            subShadowBlur.value = activeSub.shadowBlur ?? 4;
+            subShadowBlurInput.value = activeSub.shadowBlur ?? 4;
+            subShadowEnabled.checked = activeSub.shadowEnabled ?? true;
+
+            // Sync Animation Chips
+            const activeEffect = activeSub.entranceEffect || 'none';
+            animEntranceChips.querySelectorAll('.chip').forEach(c => {
+                c.classList.toggle('active', c.dataset.value === activeEffect);
+            });
+
+            animDurationInput.value = activeSub.animDuration || 300;
+            animDurationSlider.value = activeSub.animDuration || 300;
+            animKaraokePop.checked = activeSub.karaokePop || false;
+
             renderRecentColors();
         }
 
@@ -1448,8 +1541,10 @@ async function importSubtitleFile() {
     if (newSubtitles.length > 0) {
         subtitles = [...subtitles, ...newSubtitles];
         subtitles.sort((a, b) => a.start - b.start);
+        currentSubPath = filePath;
         renderSubtitleList();
         renderSubtitleTrack();
+        updateProjectFilesUI();
         ipcRenderer.invoke('save-subtitles', subtitles);
         alert(`Successfully imported ${newSubtitles.length} subtitles.`);
     } else {
@@ -1730,6 +1825,7 @@ clearSubtitlesBtn.addEventListener('click', () => {
         pushToHistory();
         subtitles = [];
         renderSubtitleList();
+        renderSubtitleTrack();
         updatePreview(wavesurfer.getCurrentTime());
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
@@ -1745,12 +1841,6 @@ zoomSlider.addEventListener('input', (e) => {
     renderTimelineRuler();
     renderSubtitleTrack();
     syncTrackScroll(); // Keep markers in sync
-});
-
-fontSelector.addEventListener('change', (e) => {
-    const font = e.target.value;
-    previewText.style.fontFamily = font;
-    ipcRenderer.invoke('save-font-config', font);
 });
 
 aspectRatioSelector.addEventListener('change', () => {
@@ -2020,7 +2110,7 @@ function getFontName(val) {
 }
 
 function generateAssContent() {
-    const selectedFont = getFontName(fontSelector.value);
+    const selectedFont = getFontName(projectDefaultFont);
     
     // Map ratio selection to ASS play resolutions
     const ratio = aspectRatioSelector.value;
@@ -2034,7 +2124,7 @@ function generateAssContent() {
     let assContent = '[Script Info]\n';
     assContent += 'Title: Subtitle Composer Export\n';
     assContent += 'ScriptType: v4.00+\n';
-    assContent += 'WrapStyle: 0\n';
+    assContent += 'WrapStyle: 1\n';
     assContent += `PlayResX: ${playResX}\n`;
     assContent += `PlayResY: ${playResY}\n\n`;
     
@@ -2048,31 +2138,40 @@ function generateAssContent() {
     
     subtitles.forEach((sub) => {
         let text = sub.text.replace(/\n/g, '\\N');
+        let shadowVersion = text; // Version for the ghost layer
         
         if (sub.isRich) {
-            // Convert HTML spans back to ASS color tags
-            // <span style="color: #rrggbb;"> -> {\c&Hbbggrr&}
+            // Base properties for recovery
+            const baseColorHex = sub.color || '#ffffffff';
+            const br = baseColorHex.substring(1,3);
+            const bg = baseColorHex.substring(3,5);
+            const bb = baseColorHex.substring(5,7);
+            let recoveryTags = `\\c&H${bb}${bg}${br}&`;
+            if (sub.fontOverride) recoveryTags += `\\fn${getFontName(sub.fontOverride)}`;
+
+            // 1. Primary Text Version
             text = text.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
                 const r = rgb.substring(0, 2);
                 const g = rgb.substring(2, 4);
                 const b = rgb.substring(4, 6);
-                
-                // Get segment base properties to recover after the span
-                const baseColorHex = sub.color || '#ffffffff';
-                const br = baseColorHex.substring(1,3);
-                const bg = baseColorHex.substring(3,5);
-                const bb = baseColorHex.substring(5,7);
-                
-                let recoveryTags = `\\c&H${bb}${bg}${br}&`;
-                if (sub.fontOverride) recoveryTags += `\\fn${getFontName(sub.fontOverride)}`;
-                
                 return `{\\c&H${b}${g}${r}&}${content}{${recoveryTags}}`;
             });
-            // Convert <br> back to \N
-            text = text.replace(/<br\s*\/?>/gi, '\\N');
-            // Final safety strip of any other HTML
-            text = text.replace(/<\/?[^>]+(>|$)/g, "");
+            text = text.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
+
+            // 2. Shadow Version (For the Ghost Layer)
+            // We use the highlightShadowColor instead of the text highlightColor
+            const hShadowHex = sub.highlightShadowColor || sub.shadowColor || '#000000ff';
+            const hsr = hShadowHex.substring(1,3);
+            const hsg = hShadowHex.substring(3,5);
+            const hsb = hShadowHex.substring(5,7);
+            const hShadowTag = `\\c&H${hsb}${hsg}${hsr}&`;
+
+            shadowVersion = shadowVersion.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
+                return `{${hShadowTag}}${content}{${recoveryTags}}`;
+            });
+            shadowVersion = shadowVersion.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
         }
+        
         const start = formatAssTime(sub.start);
         const end = formatAssTime(sub.end);
         
@@ -2122,6 +2221,46 @@ function generateAssContent() {
         const sB = sub.shadowBlur ?? 4;
         const sC = sub.shadowColor || '#000000cc';
 
+        // Blur Multiplier: Standardizing to 1.0 for Gaussian/Box parity
+        const assBlur = (sB * 1.0).toFixed(1);
+
+        // Margin Logic (for Wrap Width)
+        const wrapPercent = sub.wrapWidth || 95;
+        const totalGapPixels = Math.round((playResX * (100 - wrapPercent)) / 100);
+        let mL = 0, mR = 0;
+        
+        if (subAlign === 'center') {
+            mL = Math.round(totalGapPixels / 2);
+            mR = mL;
+        } else if (subAlign === 'left') {
+            mR = totalGapPixels;
+        } else if (subAlign === 'right') {
+            mL = totalGapPixels;
+        }
+
+        // Animation Logic
+        const effect = sub.entranceEffect || 'none';
+        const dur = sub.animDuration || 300;
+        let animTags = "";
+        let finalPosTag = `\\pos(${assX},${assY})`; // Default
+
+        if (effect === 'pop') {
+            animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx100\\fscy100)`;
+        } else if (effect === 'fade') {
+            animTags = `\\alpha&HFF&\\t(0,${dur},1.0,\\alpha&H00&)`;
+        } else if (effect === 'zoom-in') {
+            animTags = `\\fscx50\\fscy50\\t(0,${dur},1.0,\\fscx100\\fscy100)`;
+        } else if (effect.startsWith('slide-')) {
+            let startX = assX, startY = assY;
+            const offset = Math.round(playResY * 0.1); // 10% screen offset
+            if (effect === 'slide-up') startY += offset;
+            else if (effect === 'slide-down') startY -= offset;
+            else if (effect === 'slide-left') startX += offset;
+            else if (effect === 'slide-right') startX -= offset;
+            
+            finalPosTag = `\\move(${startX},${startY},${assX},${assY},0,${dur})`;
+        }
+
         if (sB > 0 || sO > 0) {
             if (!isBgVisible) {
                 // Double layer for shadow (Projection copy)
@@ -2135,25 +2274,37 @@ function generateAssContent() {
                 const shX = assX + sO;
                 const shY = assY + sO;
                 
-                let ghostTags = `\\an${assAn}\\pos(${shX},${shY})\\fs${assSize}\\blur${sB * 1.5}\\shad0`;
+                // For move, we need a separate move tag for the shadow.
+                let shadowPosTag = `\\pos(${shX},${shY})`;
+                if (effect.startsWith('slide-')) {
+                    const offset = Math.round(playResY * 0.1);
+                    let sStartX = shX, sStartY = shY;
+                    if (effect === 'slide-up') sStartY += offset;
+                    else if (effect === 'slide-down') sStartY -= offset;
+                    else if (effect === 'slide-left') sStartX += offset;
+                    else if (effect === 'slide-right') sStartX -= offset;
+                    shadowPosTag = `\\move(${sStartX},${sStartY},${shX},${shY},0,${dur})`;
+                }
+
+                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\blur${assBlur}\\shad0${animTags}`;
                 ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
                 if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
                 if (rotation) ghostTags += `\\frz${rotation}`;
 
-                assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${ghostTags}}${text}\n`;
+                assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowVersion}\n`;
                 
                 // Primary layer
-                let primaryTags = `${baseTags}\\pos(${assX},${assY})\\blur0\\shad0`;
-                assContent += `Dialogue: 1,${start},${end},${styleName},,0,0,0,,{${primaryTags}}${text}\n`;
+                let primaryTags = `${baseTags}${finalPosTag}\\blur0\\shad0${animTags}`;
+                assContent += `Dialogue: 1,${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
             } else {
-                // Background Box shadow via \shad
-                let finalTags = `${baseTags}\\pos(${assX},${assY})\\blur${sB}\\shad${sO}`;
-                assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${finalTags}}${text}\n`;
+                // Background Box shadow via \shad 
+                let finalTags = `${baseTags}${finalPosTag}\\blur${assBlur}\\shad${sO}${animTags}`;
+                assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
             }
         } else {
             // Simple single layer
-            let finalTags = `${baseTags}\\pos(${assX},${assY})\\shad0`;
-            assContent += `Dialogue: 0,${start},${end},${styleName},,0,0,0,,{${finalTags}}${text}\n`;
+            let finalTags = `${baseTags}${finalPosTag}\\shad0${animTags}`;
+            assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
         }
     });
     
@@ -2234,8 +2385,12 @@ newProjectBtn.addEventListener('click', () => {
         selectedSubtitleIds = [];
         selectedBackgroundId = null;
         currentMediaPath = null;
+        currentVideoPath = '';
+        currentAudioPath = '';
+        currentSubPath = '';
         
         // Reset UI
+        updateProjectFilesUI();
         renderSubtitleTrack();
         renderSubtitleList();
         renderBackgroundTrack();
@@ -2297,6 +2452,7 @@ const layerTextBtn = document.getElementById('layer-primary');
 const layerBgBtn = document.getElementById('layer-outline');
 const layerShadowBtn = document.getElementById('layer-shadow');
 const layerHighlightBtn = document.getElementById('layer-highlight');
+const layerHighlightShadowBtn = document.getElementById('layer-highlight-shadow');
 const layerCanvasBtn = document.getElementById('layer-canvas');
 
 layerTextBtn.onclick = () => {
@@ -2319,6 +2475,11 @@ layerHighlightBtn.onclick = () => {
     updateLayerButtons();
     syncPickerToActiveLayer();
 };
+layerHighlightShadowBtn.onclick = () => {
+    currentColorLayer = 'highlight-shadow';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
 layerCanvasBtn.onclick = () => {
     currentColorLayer = 'canvas';
     updateLayerButtons();
@@ -2326,11 +2487,12 @@ layerCanvasBtn.onclick = () => {
 };
 
 function updateLayerButtons() {
-    [layerTextBtn, layerBgBtn, layerShadowBtn, layerHighlightBtn, layerCanvasBtn].forEach(btn => btn.classList.remove('active'));
+    [layerTextBtn, layerBgBtn, layerShadowBtn, layerHighlightBtn, layerHighlightShadowBtn, layerCanvasBtn].forEach(btn => btn.classList.remove('active'));
     if (currentColorLayer === 'text') layerTextBtn.classList.add('active');
     if (currentColorLayer === 'bg') layerBgBtn.classList.add('active');
     if (currentColorLayer === 'shadow') layerShadowBtn.classList.add('active');
     if (currentColorLayer === 'highlight') layerHighlightBtn.classList.add('active');
+    if (currentColorLayer === 'highlight-shadow') layerHighlightShadowBtn.classList.add('active');
     if (currentColorLayer === 'canvas') layerCanvasBtn.classList.add('active');
 }
 
@@ -2349,19 +2511,21 @@ function syncPickerToActiveLayer() {
             colorPicker.color.hex8String = activeSub.shadowColor || '#000000cc';
         } else if (currentColorLayer === 'highlight') {
             colorPicker.color.hex8String = activeSub.highlightColor || '#ffff00ff';
+        } else if (currentColorLayer === 'highlight-shadow') {
+            colorPicker.color.hex8String = activeSub.highlightShadowColor || '#000000ff';
         }
     }
 }
 
 // Initialize iro.js Color Picker
 const colorPicker = new iro.ColorPicker("#color-picker-container", {
-    width: 110,
+    width: 150, // Slightly wider for better box ergonomics
     color: "#ffffffff",
     padding: 0,
     handleRadius: 6,
     layout: [
-        { component: iro.ui.Wheel },
-        { component: iro.ui.Slider, options: { sliderType: 'value' } },
+        { component: iro.ui.Box },
+        { component: iro.ui.Slider, options: { sliderType: 'hue' } },
         { component: iro.ui.Slider, options: { sliderType: 'alpha' } }
     ]
 });
@@ -2391,9 +2555,16 @@ colorPicker.on('color:change', (color) => {
             if (targetSubIds.includes(s.id)) {
                 s.highlightColor = hex;
                 if (s.isRich) {
-                    // Surgical Override: Update color style in HTML spans
                     s.text = s.text.replace(/style="color: #([0-9a-fA-F]{6});?"/gi, `style="color: ${hex.substring(0,7).toLowerCase()};"`);
                 }
+            }
+        });
+        updatePreview(time);
+    } else if (currentColorLayer === 'highlight-shadow') {
+        subtitles.forEach(s => { 
+            if (targetSubIds.includes(s.id)) {
+                s.highlightShadowColor = hex;
+                // Currently only output supports separate highlight shadows, but we store it here
             }
         });
         updatePreview(time);
@@ -2446,11 +2617,33 @@ function renderRecentColors() {
 }
 
 // Other Property Inputs (Batch Support)
-[subSizeInput, subSizeSlider, subFontOverride, subRotationInput, subRotationSlider, subWrapInput, subWrapSlider, subShadowOffset, subShadowBlur, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider].forEach(input => {
-    input.addEventListener('input', () => {
+[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop].forEach(input => {
+    input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
         const time = wavesurfer.getCurrentTime();
+        const val = input.value;
+        const checked = input.checked;
         
-        // Find which subs to update: Current selection OR active head if nothing selected
+        // 1. Instant UI Sync
+        if (input === subSizeSlider) subSizeInput.value = val;
+        if (input === subSizeInput) subSizeSlider.value = val;
+        if (input === subRotationSlider) subRotationInput.value = val;
+        if (input === subRotationInput) subRotationSlider.value = val;
+        if (input === subWrapSlider) subWrapInput.value = val;
+        if (input === subWrapInput) subWrapSlider.value = val;
+        if (input === subShadowX) subShadowXInput.value = val;
+        if (input === subShadowXInput) subShadowX.value = val;
+        if (input === subShadowY) subShadowYInput.value = val;
+        if (input === subShadowYInput) subShadowY.value = val;
+        if (input === subShadowBlur) subShadowBlurInput.value = val;
+        if (input === subShadowBlurInput) subShadowBlur.value = val;
+        if (input === animDurationSlider) animDurationInput.value = val;
+        if (input === animDurationInput) animDurationSlider.value = val;
+        if (input === subPosXSlider) subPosXInput.value = parseFloat(val).toFixed(1);
+        if (input === subPosXInput) subPosXSlider.value = val;
+        if (input === subPosYSlider) subPosYInput.value = parseFloat(val).toFixed(1);
+        if (input === subPosYInput) subPosYSlider.value = val;
+
+        
         let targetSubIds = selectedSubtitleIds;
         if (targetSubIds.length === 0) {
             const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
@@ -2460,40 +2653,17 @@ function renderRecentColors() {
         if (targetSubIds.length > 0) {
             subtitles.forEach(sub => {
                 if (targetSubIds.includes(sub.id)) {
-                    if (input === subSizeInput || input === subSizeSlider) {
-                        const val = parseInt(input.value);
-                        sub.fontSize = val;
-                        if (input === subSizeInput) subSizeSlider.value = val;
-                        if (input === subSizeSlider) subSizeInput.value = val;
-                    }
-                    if (input === subRotationInput || input === subRotationSlider) {
-                        const val = parseInt(input.value);
-                        sub.rotation = val;
-                        if (input === subRotationInput) subRotationSlider.value = val;
-                        if (input === subRotationSlider) subRotationInput.value = val;
-                    }
-                    if (input === subWrapInput || input === subWrapSlider) {
-                        const val = parseInt(input.value);
-                        sub.wrapWidth = val;
-                        if (input === subWrapInput) subWrapSlider.value = val;
-                        if (input === subWrapSlider) subWrapInput.value = val;
-                    }
-                    if (input === subFontOverride) sub.fontOverride = input.value;
-                    if (input === subShadowOffset) sub.shadowOffset = parseInt(input.value);
-                    if (input === subShadowBlur) sub.shadowBlur = parseInt(input.value);
-
-                    if (input === subPosXInput || input === subPosXSlider) {
-                        const val = parseFloat(input.value);
-                        sub.x = val;
-                        if (input === subPosXInput) subPosXSlider.value = val;
-                        if (input === subPosXSlider) subPosXInput.value = val.toFixed(1);
-                    }
-                    if (input === subPosYInput || input === subPosYSlider) {
-                        const val = parseFloat(input.value);
-                        sub.y = val;
-                        if (input === subPosYInput) subPosYSlider.value = val;
-                        if (input === subPosYSlider) subPosYInput.value = val.toFixed(1);
-                    }
+                    if (input === subSizeInput || input === subSizeSlider) sub.fontSize = parseInt(val);
+                    if (input === subRotationInput || input === subRotationSlider) sub.rotation = parseInt(val);
+                    if (input === subWrapInput || input === subWrapSlider) sub.wrapWidth = parseInt(val);
+                    if (input === animDurationSlider || input === animDurationInput) sub.animDuration = parseInt(val);
+                    if (input === subShadowX || input === subShadowXInput) sub.shadowX = parseInt(val);
+                    if (input === subShadowY || input === subShadowYInput) sub.shadowY = parseInt(val);
+                    if (input === subShadowBlur || input === subShadowBlurInput) sub.shadowBlur = parseInt(val);
+                    if (input === subShadowEnabled) sub.shadowEnabled = checked;
+                    if (input === animKaraokePop) sub.karaokePop = checked;
+                    if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val);
+                    if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val);
                 }
             });
             updatePreview(time);
@@ -2504,6 +2674,65 @@ function renderRecentColors() {
         ipcRenderer.invoke('save-subtitles', subtitles);
     });
 });
+
+// Animation Chip Listener
+animEntranceChips.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+
+    const value = chip.dataset.value;
+    const time = wavesurfer.getCurrentTime();
+    
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (targetSubIds.length > 0) {
+        subtitles.forEach(sub => {
+            if (targetSubIds.includes(sub.id)) {
+                sub.entranceEffect = value;
+            }
+        });
+        
+        // UI Sync: Highlight active chip
+        animEntranceChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
+        
+        updatePreview(time);
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+// Font Chip Listener
+subFontOverride.addEventListener('click', (e) => {
+    const chip = e.target.closest('.font-chip');
+    if (!chip) return;
+
+    const value = chip.dataset.value;
+    const time = wavesurfer.getCurrentTime();
+    
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (targetSubIds.length > 0) {
+        subtitles.forEach(sub => {
+            if (targetSubIds.includes(sub.id)) {
+                sub.fontOverride = value;
+            }
+        });
+        
+        // UI Sync: Highlight active chip
+        subFontOverride.querySelectorAll('.font-chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
+        
+        updatePreview(time);
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
 resetRotationBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
     const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
@@ -2709,8 +2938,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             loadMedia(config.lastFile);
         }
         if (config.lastFont) {
-            fontSelector.value = config.lastFont;
-            previewText.style.fontFamily = config.lastFont;
+            // Font selector removed
         }
         if (config.subtitles) {
             subtitles = config.subtitles;
@@ -2735,17 +2963,31 @@ document.addEventListener('DOMContentLoaded', async () => {
             backgrounds = config.backgrounds;
             // Backgrounds will be rendered when wavesurfer is ready (since it needs duration)
         }
+        if (config.projectPaths) {
+            currentVideoPath = config.projectPaths.video || '';
+            currentAudioPath = config.projectPaths.audio || '';
+            currentSubPath = config.projectPaths.subtitles || '';
+            updateProjectFilesUI();
+        }
     }
     updateCanvasSize();
 });
 
-async function initFonts() {
+let cachedFonts = null;
+let cachedFavorites = [];
+
+async function initFonts(forceReload = false) {
     try {
-        const fonts = await ipcRenderer.invoke('get-assets-fonts');
-        if (!fonts || fonts.length === 0) return;
+        if (!cachedFonts || forceReload) {
+            cachedFonts = await ipcRenderer.invoke('get-assets-fonts', forceReload);
+            const config = await ipcRenderer.invoke('get-config');
+            cachedFavorites = config.favoriteFonts || [];
+        }
+        
+        if (!cachedFonts || cachedFonts.length === 0) return;
 
         let styleStr = '';
-        fonts.forEach(f => {
+        cachedFonts.forEach(f => {
             styleStr += `@font-face { font-family: "${f.name}"; src: url("file://${f.path.replace(/\\/g, '/')}"); }\n`;
         });
 
@@ -2757,38 +2999,94 @@ async function initFonts() {
         style.textContent = styleStr;
         document.head.appendChild(style);
 
-        const updateSelector = (selector, isOverride = false) => {
-            if (!selector) return;
-            const current = selector.value;
-            selector.innerHTML = '';
+        renderFontChips();
+    } catch (e) {
+        console.error('Failed to init fonts', e);
+    }
+}
 
+function renderFontChips() {
+    const updateSelector = (selector, isOverride = false) => {
+        if (!selector) return;
+        const isChips = selector.tagName === 'DIV';
+        selector.innerHTML = '';
+
+        if (!isChips) {
             if (isOverride) {
                 const opt = document.createElement('option');
                 opt.value = '';
                 opt.textContent = '(Global Default)';
                 selector.appendChild(opt);
             }
-
             const sysOpt = document.createElement('option');
             sysOpt.value = 'system-ui';
             sysOpt.textContent = 'System UI';
             selector.appendChild(sysOpt);
+        } else {
+            if (isOverride) {
+                const chip = document.createElement('div');
+                chip.className = 'font-chip';
+                chip.dataset.value = '';
+                chip.textContent = 'Default';
+                selector.appendChild(chip);
+            }
+            const chip = document.createElement('div');
+            chip.className = 'font-chip';
+            chip.dataset.value = 'system-ui';
+            chip.textContent = 'System UI';
+            chip.style.fontFamily = 'system-ui';
+            selector.appendChild(chip);
+        }
 
-            fonts.forEach(f => {
+        // Sort: Favorites first, then alphabetical
+        const sortedFonts = [...cachedFonts].sort((a, b) => {
+            const aFav = cachedFavorites.includes(a.name);
+            const bFav = cachedFavorites.includes(b.name);
+            if (aFav && !bFav) return -1;
+            if (!aFav && bFav) return 1;
+            return a.name.localeCompare(b.name);
+        });
+
+        sortedFonts.forEach(f => {
+            if (!isChips) {
                 const opt = document.createElement('option');
                 opt.value = f.name;
                 opt.textContent = f.name;
                 selector.appendChild(opt);
-            });
-            selector.value = current;
-        };
+            } else {
+                const chip = document.createElement('div');
+                chip.className = 'font-chip';
+                chip.dataset.value = f.name;
+                chip.textContent = f.name;
+                chip.style.fontFamily = f.name;
 
-        updateSelector(fontSelector);
-        updateSelector(subFontOverride, true);
-    } catch (e) {
-        console.error('Failed to init fonts', e);
-    }
+                const favBtn = document.createElement('span');
+                favBtn.className = 'font-favorite-toggle';
+                const isFav = cachedFavorites.includes(f.name);
+                if (isFav) favBtn.classList.add('active');
+                
+                favBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (cachedFavorites.includes(f.name)) {
+                        cachedFavorites = cachedFavorites.filter(name => name !== f.name);
+                    } else {
+                        cachedFavorites.push(f.name);
+                    }
+                    // Optimistic update
+                    renderFontChips();
+                    // Background sync
+                    ipcRenderer.invoke('save-favorite-fonts', cachedFavorites);
+                };
+
+                chip.appendChild(favBtn);
+                selector.appendChild(chip);
+            }
+        });
+    };
+
+    updateSelector(subFontOverride, true);
 }
+
 
 async function loadMedia(filePath) {
     const ext = filePath.split('.').pop().toLowerCase();
@@ -2800,11 +3098,38 @@ async function loadMedia(filePath) {
         mainVideo.src = `file://${filePath}`;
         mainVideo.classList.add('visible');
         mainVideo.muted = true; // Mute video to let Wavesurfer handle audio
+        currentVideoPath = filePath;
     } else {
         mainVideo.src = '';
         mainVideo.classList.remove('visible');
+        currentAudioPath = filePath;
     }
     
     wavesurfer.load(filePath);
     currentMediaPath = filePath;
+    updateProjectFilesUI();
 }
+
+function updateProjectFilesUI() {
+    const videoEl = document.getElementById('active-video-path');
+    const audioEl = document.getElementById('active-audio-path');
+    const subEl = document.getElementById('active-sub-path');
+
+    if (videoEl) videoEl.textContent = currentVideoPath || '';
+    if (audioEl) audioEl.textContent = currentAudioPath || '';
+    if (subEl) subEl.textContent = currentSubPath || '';
+
+    // Persist to session
+    ipcRenderer.invoke('save-project-paths', {
+        video: currentVideoPath,
+        audio: currentAudioPath,
+        subtitles: currentSubPath
+    });
+}
+
+importFontBtn.addEventListener('click', async () => {
+    const result = await ipcRenderer.invoke('import-fonts');
+    if (result.success) {
+        await initFonts(true); // Force real scan for new fonts
+    }
+});

@@ -99,7 +99,11 @@ ipcMain.handle('save-font-config', async (event, font) => {
     saveConfig({ lastFont: font });
 });
 
-ipcMain.handle('get-assets-fonts', async () => {
+let fontCache = null;
+
+ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
+    if (fontCache && !forceRefresh) return fontCache;
+
     const assetsDir = path.join(__dirname, 'assets');
     if (!fs.existsSync(assetsDir)) return [];
     
@@ -113,10 +117,10 @@ ipcMain.handle('get-assets-fonts', async () => {
         let familyName = path.parse(f).name; // Default fallback
         
         try {
-            // Use fc-query to extract the TRUE font family name that FFmpeg/libass uses
-            const output = execSync(`fc-query -f "%{family}" "${fullPath}"`, { encoding: 'utf-8' });
+            // Use fc-query to extract the FULL font name (Family + Style)
+            // This is slow, so we cache it!
+            const output = execSync(`fc-query -f "%{fullname}" "${fullPath}"`, { encoding: 'utf-8' });
             if (output && output.trim()) {
-                // Pick the first family if multiple are listed
                 familyName = output.split(',')[0].trim();
             }
         } catch (e) {
@@ -124,13 +128,59 @@ ipcMain.handle('get-assets-fonts', async () => {
         }
         
         return {
-            name: familyName, // This is what CSS and ASS will use
+            name: familyName, 
             fileName: f,
             path: fullPath
         };
     });
-    return fonts;
+
+    // Deduplicate names: If multiple files share the same "name", add a discriminator
+    const nameCounts = {};
+    fontCache = fonts.map(f => {
+        let uniqueName = f.name;
+        if (nameCounts[f.name]) {
+            nameCounts[f.name]++;
+            uniqueName = `${f.name} (${nameCounts[f.name]})`;
+        } else {
+            nameCounts[f.name] = 1;
+        }
+        return { ...f, name: uniqueName };
+    });
+
+    return fontCache;
 });
+
+
+ipcMain.handle('import-fonts', async () => {
+    const assetsDir = path.join(__dirname, 'assets');
+    if (!fs.existsSync(assetsDir)) fs.mkdirSync(assetsDir, { recursive: true });
+
+    const result = await dialog.showOpenDialog({
+        title: 'Select Fonts to Import',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Fonts', extensions: ['ttf', 'otf'] }]
+    });
+
+    if (result.canceled) return { success: false, message: 'Canceled' };
+
+    let importedCount = 0;
+    result.filePaths.forEach(srcPath => {
+        const fileName = path.basename(srcPath);
+        const destPath = path.join(assetsDir, fileName);
+        try {
+            fs.copyFileSync(srcPath, destPath);
+            importedCount++;
+        } catch (e) {
+            console.error(`Failed to copy font ${fileName}`, e);
+        }
+    });
+
+    // Invalidate cache and re-scan
+    fontCache = null;
+    return { success: true, count: importedCount };
+});
+
+
 
 ipcMain.handle('save-subtitles', async (event, subs) => {
     saveConfig({ subtitles: subs });
@@ -144,12 +194,21 @@ ipcMain.handle('save-markers-visibility', async (event, visible) => {
     saveConfig({ markersVisible: visible });
 });
 
+ipcMain.handle('save-favorite-fonts', async (event, favorites) => {
+    saveConfig({ favoriteFonts: favorites });
+});
+
 ipcMain.handle('save-project-assets', async (event, assets) => {
+
     saveConfig({ projectAssets: assets });
 });
 
 ipcMain.handle('save-backgrounds', async (event, backgrounds) => {
     saveConfig({ backgrounds: backgrounds });
+});
+
+ipcMain.handle('save-project-paths', async (event, paths) => {
+    saveConfig({ projectPaths: paths });
 });
 
 ipcMain.handle('save-srt', async (event, srtContent) => {

@@ -14,8 +14,8 @@
             <div class="mapped-timeline-section sidebar-tabs">
                 <div class="tab-header">
                     <button class="tab-btn" data-tab="subtitles-tab">Subtitles</button>
-                    <button class="tab-btn active" data-tab="design-tab">Design</button>
-                    <button class="tab-btn" data-tab="presets-tab">Presets</button>
+                    <button class="tab-btn active" id="btn-design-tab" data-tab="design-tab">Design</button>
+                    <button class="tab-btn" id="btn-animation-tab" data-tab="animation-tab">Animation</button>
                     <button class="tab-btn" data-tab="resources-tab">Resources</button>
                     <button class="tab-btn" data-tab="project-tab">Project</button>
                 </div>
@@ -52,16 +52,36 @@
                             </div>
                         </div>
 
+                        <div class="control-group">
+                            <label>Anchor Point: </label>
+                            <div class="alignment-grid">
+                                <button id="pos-tl" class="grid-point" title="Top Left"></button>
+                                <button id="pos-tc" class="grid-point" title="Top Center"></button>
+                                <button id="pos-tr" class="grid-point" title="Top Right"></button>
+                                <button id="pos-ml" class="grid-point" title="Middle Left"></button>
+                                <button id="pos-mc" class="grid-point" title="Middle Center"></button>
+                                <button id="pos-mr" class="grid-point" title="Middle Right"></button>
+                                <button id="pos-bl" class="grid-point" title="Bottom Left"></button>
+                                <button id="pos-bc" class="grid-point" title="Bottom Center"></button>
+                                <button id="pos-br" class="grid-point" title="Bottom Right"></button>
+                            </div>
+                        </div>
+
                         <div class="control-group picker-group">
                             <div class="section-actions-row compact-tabs">
                                 <button class="mini-tab-btn active" id="layer-primary">Text Color</button>
                                 <button class="mini-tab-btn" id="layer-outline">BG Color</button>
                                 <button class="mini-tab-btn" id="layer-shadow">Shadow Color</button>
                                 <button class="mini-tab-btn" id="layer-highlight">Highlight Color</button>
+                                <button class="mini-tab-btn" id="layer-highlight-shadow">Highlight Shadow</button>
                                 <button class="mini-tab-btn" id="layer-canvas">Canvas Color</button>
                             </div>
                             <div class="color-picker-wrapper">
                                 <div id="color-picker-container"></div>
+                            </div>
+                            <div class="recent-colors">
+                                <div style="font-size: 11px; color:#888; margin-bottom:4px;">Recent:</div>
+                                <div id="color-palette" class="color-palette"></div>
                             </div>
                         </div>
                         
@@ -71,10 +91,6 @@
                                 <div class="size-inputs-row">
                                     <input type="range" id="sub-size-slider" min="10" max="300" value="32" class="size-slider">
                                     <input type="number" id="sub-size" value="32" min="10" max="300" title="Font Size">
-                                </div>
-                                <div class="recent-colors">
-                                    <div style="font-size: 11px; color:#888; margin-bottom:4px;">Recent:</div>
-                                    <div id="color-palette" class="color-palette"></div>
                                 </div>
                             </div>
                         </div>
@@ -96,49 +112,89 @@
                             </div>
                         </div>
                         <div class="control-group">
-                            <label>Shadow: </label>
+                            <div class="section-header-row">
+                                <label>Shadow: </label>
+                                <div class="premium-switch">
+                                    <input type="checkbox" id="sub-shadow-enabled" checked>
+                                    <label for="sub-shadow-enabled"></label>
+                                </div>
+                            </div>
                             <div class="size-controls-stack">
                                 <div class="size-inputs-row">
-                                    <span class="help-text-mini">D:</span>
-                                    <input type="range" id="sub-shadow-offset" min="0" max="100" value="2" class="size-slider">
-                                    <span class="help-text-mini">B:</span>
+                                    <span class="help-text-mini">X Offset:</span>
+                                    <input type="range" id="sub-shadow-x" min="-100" max="100" value="2" class="size-slider">
+                                    <input type="number" id="sub-shadow-x-input" value="2" min="-100" max="100">
+                                </div>
+                                <div class="size-inputs-row">
+                                    <span class="help-text-mini">Y Offset:</span>
+                                    <input type="range" id="sub-shadow-y" min="-100" max="100" value="2" class="size-slider">
+                                    <input type="number" id="sub-shadow-y-input" value="2" min="-100" max="100">
+                                </div>
+                                <div class="size-inputs-row">
+                                    <span class="help-text-mini">Shadow Blur:</span>
                                     <input type="range" id="sub-shadow-blur" min="0" max="50" value="4" class="size-slider">
+                                    <input type="number" id="sub-shadow-blur-input" value="4" min="0" max="50">
                                 </div>
                             </div>
                         </div>
                         <div class="control-group">
-                            <label>Font: </label>
-                            <select id="sub-font-override" class="select-small">
-                                <!-- Populated dynamically from project assets -->
-                            </select>
+                            <div class="section-actions-row">
+                                <label>Font: </label>
+                                <button id="import-font-btn" class="btn mini-action-btn" title="Import Font (.ttf, .otf)">+ Add Font</button>
+                            </div>
+                            <div id="sub-font-chips" class="font-chip-container">
+                                <!-- Populated dynamically with font chips -->
+                            </div>
                         </div>
+
+
+                    </div>
+                </div>
+                <!-- Tab 3: Animation (Motion Effects) -->
+                <div id="animation-tab" class="tab-panel">
+                    <div class="typography-controls-sidebar">
+                        <div class="section-actions-row">
+                            <span class="help-text-small">Entrance & Motion Presets</span>
+                        </div>
+                        
                         <div class="control-group">
-                            <label>Anchor Point: </label>
-                            <div class="alignment-grid">
-                                <button id="pos-tl" class="grid-point" title="Top Left"></button>
-                                <button id="pos-tc" class="grid-point" title="Top Center"></button>
-                                <button id="pos-tr" class="grid-point" title="Top Right"></button>
-                                <button id="pos-ml" class="grid-point" title="Middle Left"></button>
-                                <button id="pos-mc" class="grid-point" title="Middle Center"></button>
-                                <button id="pos-mr" class="grid-point" title="Middle Right"></button>
-                                <button id="pos-bl" class="grid-point" title="Bottom Left"></button>
-                                <button id="pos-bc" class="grid-point" title="Bottom Center"></button>
-                                <button id="pos-br" class="grid-point" title="Bottom Right"></button>
+                            <label>Entrance Effect: </label>
+                            <div id="anim-entrance-chips" class="chip-container">
+                                <button class="chip active" data-value="none">None</button>
+                                <button class="chip" data-value="pop">Pop</button>
+                                <button class="chip" data-value="fade">Fade</button>
+                                <button class="chip" data-value="slide-up">↑ Slide</button>
+                                <button class="chip" data-value="slide-down">↓ Slide</button>
+                                <button class="chip" data-value="slide-left">← Slide</button>
+                                <button class="chip" data-value="slide-right">→ Slide</button>
+                                <button class="chip" data-value="zoom-in">Zoom</button>
+                            </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>Duration (ms): </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="anim-duration-slider" min="100" max="2000" value="300" class="size-slider" step="50">
+                                <input type="number" id="anim-duration" value="300" min="100" max="2000" step="50">
+                            </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>Animation Behavior: </label>
+                            <div class="checkbox-group-row">
+                                <input type="checkbox" id="anim-karaoke-pop">
+                                <label for="anim-karaoke-pop" style="font-size: 11px; margin-left: 8px;">Karaoke "Punch" (Active Word Pop)</label>
+                            </div>
+                        </div>
+
+                        <div class="animation-preview-vibe" style="margin-top: 20px;">
+                            <div class="help-text-small" style="text-align:center; padding: 15px; border: 1px dashed #444; border-radius: 8px; color: #888;">
+                                Motion is applied on Entrance. Preview will play when scrubbing playhead to start.
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Tab 3: Presets Library -->
-                <div id="presets-tab" class="tab-panel">
-                    <div class="presets-library">
-                        <p class="help-text">Save and apply aesthetic looks.</p>
-                        <div class="style-preset-card">
-                            <span>Standard Caption</span>
-                            <button class="btn small">Apply</button>
-                        </div>
-                    </div>
-                </div>
 
                 <!-- Tab 5: Resources (Media Asset Library) -->
                 <div id="resources-tab" class="tab-panel">
@@ -180,9 +236,26 @@
                     </div>
                 </div>
                 
-                <!-- Tab 4: Project Management (Files & Export) -->
                 <div id="project-tab" class="tab-panel">
                     <div class="project-tab-content">
+                        <div class="control-group">
+                            <label>Active Project Files</label>
+                            <div class="project-info-panel">
+                                <div class="info-item">
+                                    <span class="info-label">Video Source</span>
+                                    <span id="active-video-path" class="info-value"></span>
+                                </div>
+                                <div class="info-item">
+                                    <span class="info-label">Audio Source</span>
+                                    <span id="active-audio-path" class="info-value"></span>
+                                </div>
+                                <div class="info-item">
+                                    <span class="info-label">Subtitle Source</span>
+                                    <span id="active-sub-path" class="info-value"></span>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="control-group">
                             <label>Project Actions</label>
                             <div class="action-grid">
@@ -241,7 +314,9 @@
                 <div id="video-container" class="video-container">
                     <video id="main-video" class="main-video"></video>
                     <div id="subtitle-overlay" class="subtitle-overlay">
-                        <div id="preview-text"></div>
+                        <div id="preview-wrap-box">
+                            <div id="preview-text"></div>
+                        </div>
                     </div>
                     <div class="safe-area-guide"></div>
                 </div>
@@ -273,10 +348,6 @@
                     <option value="9/16" selected>9:16</option>
                     <option value="1/1">1:1</option>
                     <option value="4/5">4:5</option>
-                </select>
-                <span class="ctrl-label">Font:</span>
-                <select id="font-selector" class="select-small">
-                    <!-- Populated dynamically from project assets -->
                 </select>
                 <label for="zoom-slider">Zoom:</label>
                 <input type="range" id="zoom-slider" min="1" max="1000" value="500">

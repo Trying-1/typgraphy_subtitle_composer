@@ -32,3 +32,8 @@ config.json
 
 # Large Assets (optional toggle)
 # assets/
+.mp4
+.mp3
+.png
+.ttf
+.otf
