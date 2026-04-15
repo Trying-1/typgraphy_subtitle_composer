@@ -220,7 +220,7 @@ ipcMain.handle('save-srt', async (event, srtContent) => {
     const filePath = path.join(outputDir, `subtitles_${timestamp}.srt`);
     
     fs.writeFileSync(filePath, srtContent);
-    return true;
+    return filePath;
 });
 
 ipcMain.handle('import-tts-json', async () => {
@@ -255,7 +255,7 @@ ipcMain.handle('save-ass', async (event, assContent) => {
     const filePath = path.join(outputDir, `subtitles_${timestamp}.ass`);
     
     fs.writeFileSync(filePath, assContent);
-    return true;
+    return filePath;
 });
 
 ipcMain.handle('export-video', async (event, assContent, mediaPath, targetW = 1920, targetH = 1080, canvasColor = '#000000', bgImagePath = null, bgPosX = 50, bgPosY = 50, backgrounds = []) => {

@@ -42,13 +42,33 @@
                             <div class="size-inputs-row">
                                 <input type="range" id="sub-pos-x-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
                                 <input type="number" id="sub-pos-x" value="50" min="0" max="100" step="0.1" title="X Position (%)">
+                                <button id="reset-pos-x-btn" class="btn small" title="Reset X to 50%">↺</button>
                             </div>
                         </div>
                         <div class="control-group position-group">
                             <label>Pos Y: </label>
                             <div class="size-inputs-row">
-                                <input type="range" id="sub-pos-y-slider" min="0" max="100" value="80" class="size-slider" step="0.1">
-                                <input type="number" id="sub-pos-y" value="80" min="0" max="100" step="0.1" title="Y Position (%)">
+                                <input type="range" id="sub-pos-y-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                <input type="number" id="sub-pos-y" value="50" min="0" max="100" step="0.1" title="Y Position (%)">
+                                <button id="reset-pos-y-btn" class="btn small" title="Reset Y to 50%">↺</button>
+                            </div>
+                        </div>
+
+                        <div class="control-group scale-group">
+                            <label>Scale (%): </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-scale-slider" min="10" max="500" value="100" class="size-slider">
+                                <input type="number" id="sub-scale-input" value="100" min="10" max="500" title="Visual Scale (%)">
+                                <button id="reset-scale-btn" class="btn small" title="Reset Scale to 100%">↺</button>
+                            </div>
+                        </div>
+                        
+                        <div class="control-group rotation-group">
+                            <label>Rotation: </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
+                                <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
+                                <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
                             </div>
                         </div>
 
@@ -94,15 +114,7 @@
                                 </div>
                             </div>
                         </div>
-                        
-                        <div class="control-group rotation-group">
-                            <label>Rotation: </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
-                                <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
-                                <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
-                            </div>
-                        </div>
+
 
                         <div class="control-group wrap-group">
                             <label>Wrap Width (%): </label>
@@ -401,6 +413,9 @@
             </div>
         </div>
     </div>
+    
+    <!-- Notifications -->
+    <div id="toast-container" class="toast-container"></div>
 
     <script src="renderer.js"></script>
 </body>

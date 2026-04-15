@@ -73,10 +73,15 @@ const subSizeSlider = document.getElementById('sub-size-slider');
 const subRotationInput = document.getElementById('sub-rotation');
 const subRotationSlider = document.getElementById('sub-rotation-slider');
 const resetRotationBtn = document.getElementById('reset-rotation-btn');
+const subScaleSlider = document.getElementById('sub-scale-slider');
+const subScaleInput = document.getElementById('sub-scale-input');
+const resetScaleBtn = document.getElementById('reset-scale-btn');
 const subPosXInput = document.getElementById('sub-pos-x');
 const subPosXSlider = document.getElementById('sub-pos-x-slider');
 const subPosYInput = document.getElementById('sub-pos-y');
 const subPosYSlider = document.getElementById('sub-pos-y-slider');
+const resetPosXBtn = document.getElementById('reset-pos-x-btn');
+const resetPosYBtn = document.getElementById('reset-pos-y-btn');
 const subShadowX = document.getElementById('sub-shadow-x');
 const subShadowXInput = document.getElementById('sub-shadow-x-input');
 const subShadowY = document.getElementById('sub-shadow-y');
@@ -133,6 +138,20 @@ const importFontBtn = document.getElementById('import-font-btn');
 
 
 // Mouse Interaction Logic
+const toastContainer = document.getElementById('toast-container');
+
+function showToast(message, type = 'success') {
+    if (!toastContainer) return;
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    const icon = type === 'success' ? '✅' : '❌';
+    toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+    toastContainer.appendChild(toast);
+    setTimeout(() => {
+        toast.classList.add('removing');
+        setTimeout(() => toast.remove(), 300);
+    }, 3000);
+}
 
 previewText.addEventListener('mousedown', (e) => {
     pushToHistory(); // Snapshot before change
@@ -484,49 +503,45 @@ function updatePreview(time) {
         
         const canvasH = videoContainer.offsetHeight;
         const fontScale = canvasH / playResY;
-        const finalFontSize = (activeSub.fontSize || 50) * fontScale;
+        const subScale = activeSub.scale !== undefined ? activeSub.scale : 1.0;
+        const finalFontSize = (activeSub.fontSize || 50) * fontScale * subScale;
         
-        // Background Padding: Matching ASS Outline (Default style uses 4 for boxes)
-        const outlinePixels = 4 * fontScale;
-        const finalPadding = (activeSub.backgroundColor ? 12 : 0) * fontScale; // Keep some extra for visual "wow" but aware of metrics
-
-        previewText.style.padding = `${outlinePixels}px ${outlinePixels * 2}px`;
+        // Zero Automated Padding (Unless background is active)
+        previewText.style.padding = '0';
         previewText.style.fontSize = `${finalFontSize}px`;
         
-        // Wrap Width Logic (Margin-Based Parity)
-        const wrapPercent = activeSub.wrapWidth || 95;
-        const totalGap = 100 - wrapPercent;
+        // Wrap Width Logic (Stable Direct Constraint + Infinite Horizon)
+        const wrapPercent = activeSub.wrapWidth || 100;
         const textAlign = activeSub.textAlign || 'center';
+        const canvasW = videoContainer.offsetWidth; // Use actual canvas width for pixel precision
+        const wrapPx = (canvasW * wrapPercent) / 100;
         
-        // Clear previous styles
+        // Clear wrapper padding (no longer used for wrapping)
         previewWrapBox.style.padding = '0';
-        previewText.style.alignSelf = 'center';
-        previewText.style.maxWidth = '100%';
+        
+        // Apply pixel-precise constraint directly to text
+        previewText.style.maxWidth = `${wrapPx}px`;
+        previewText.style.width = 'fit-content'; // Shrink-to-fit content up to maxWidth
+        
+        // The "Infinite Horizon" Fix: 
+        // Force browser to ignore right-edge constraints for intrinsic sizing
+        previewText.style.marginRight = '-10000px'; 
+        
+        previewText.style.textAlign = textAlign;
 
-        if (textAlign === 'center') {
-            previewWrapBox.style.paddingLeft = `${totalGap / 2}%`;
-            previewWrapBox.style.paddingRight = `${totalGap / 2}%`;
-            previewText.style.alignSelf = 'center';
-        } else if (textAlign === 'left') {
-            previewWrapBox.style.paddingRight = `${totalGap}%`;
-            previewText.style.alignSelf = 'flex-start';
-        } else if (textAlign === 'right') {
-            previewWrapBox.style.paddingLeft = `${totalGap}%`;
-            previewText.style.alignSelf = 'flex-end';
-        }
+        const scale = activeSub.scale !== undefined ? activeSub.scale : 1.0;
+        const rotation = activeSub.rotation || 0;
 
         // Vertical Positioning
         const posY = activeSub.y !== undefined ? activeSub.y : 90;
         previewWrapBox.style.justifyContent = 'flex-start'; // We'll use top offset for better precision
         previewText.style.top = `${posY}%`;
         previewText.style.left = `${activeSub.x !== undefined ? activeSub.x : 50}%`;
-        previewText.style.transform = `translate(-50%, -50%) rotate(${activeSub.rotation || 0}deg)`;
+        previewText.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
         previewText.style.position = 'absolute'; // Keep it absolute for precise X/Y drag behavior
         
         previewText.style.fontFamily = activeSub.fontOverride || projectDefaultFont;
         
-        const rotation = activeSub.rotation || 0;
-
         // Shadow Properties (Scaled for Preview)
         const isShadowEnabled = activeSub.shadowEnabled ?? true;
         const sx = isShadowEnabled ? (activeSub.shadowX ?? 2) : 0;
@@ -534,9 +549,9 @@ function updatePreview(time) {
         const sB = isShadowEnabled ? (activeSub.shadowBlur ?? 4) : 0;
         const sC = activeSub.shadowColor || '#000000cc';
         
-        const finalShadowX = sx * fontScale;
-        const finalShadowY = sy * fontScale;
-        const finalShadowBlur = sB * fontScale;
+        const finalShadowX = sx * fontScale * subScale;
+        const finalShadowY = sy * fontScale * subScale;
+        const finalShadowBlur = sB * fontScale * subScale;
         
         previewText.style.textShadow = isShadowEnabled ? `${finalShadowX}px ${finalShadowY}px ${finalShadowBlur}px ${sC}` : 'none';
         
@@ -549,6 +564,12 @@ function updatePreview(time) {
 
         let ty = '-50%';
         if (activeSub.x === undefined || activeSub.y === undefined) ty = '0';
+
+        // Transform Origin Sync (Matches ASS Alignment Scaling)
+        let originX = '50%';
+        if (subAlign === 'left') originX = '0%';
+        else if (subAlign === 'right') originX = '100%';
+        previewText.style.transformOrigin = `${originX} 50%`;
 
         // Set CSS variables for animation parity
         previewText.style.setProperty('--tx', tx);
@@ -634,6 +655,8 @@ function updatePreview(time) {
             
             subSizeInput.value = activeSub.fontSize || 32;
             subSizeSlider.value = activeSub.fontSize || 32;
+            subScaleInput.value = Math.round((activeSub.scale || 1.0) * 100);
+            subScaleSlider.value = Math.round((activeSub.scale || 1.0) * 100);
             
             // Sync Font Chips
             const activeFont = activeSub.fontOverride || '';
@@ -643,8 +666,8 @@ function updatePreview(time) {
 
             subPosXInput.value = (activeSub.x ?? 50).toFixed(1);
             subPosXSlider.value = activeSub.x ?? 50;
-            subPosYInput.value = (activeSub.y ?? 80).toFixed(1);
-            subPosYSlider.value = activeSub.y ?? 80;
+            subPosYInput.value = (activeSub.y ?? 50).toFixed(1);
+            subPosYSlider.value = activeSub.y ?? 50;
             
             subWrapInput.value = activeSub.wrapWidth || 95;
             subWrapSlider.value = activeSub.wrapWidth || 95;
@@ -2044,7 +2067,7 @@ window.addEventListener('keydown', (e) => {
         // End mark with Alt+E
         if (currentStartTime !== null) {
             const end = wavesurfer.getCurrentTime();
-            subtitles.push({ id: Date.now(), start: currentStartTime, end: end, text: 'New Segment' });
+            subtitles.push({ id: Date.now(), start: currentStartTime, end: end, text: 'New Segment', x: 50, y: 50 });
             currentStartTime = null;
             renderSubtitleTrack();
             renderSubtitleList();
@@ -2098,8 +2121,15 @@ exportSrtBtn.addEventListener('click', async () => {
         srtContent += `${sub.text}\n\n`;
     });
 
-    const success = await ipcRenderer.invoke('save-srt', srtContent);
-    if (success) console.log('Exported successfully');
+    const resultPath = await ipcRenderer.invoke('save-srt', srtContent);
+    if (resultPath) {
+        const parts = resultPath.split('/');
+        const filename = parts.pop();
+        const folder = parts.pop();
+        showToast(`SRT saved: <b>${filename}</b> in /${folder}/`);
+    } else {
+        showToast('SRT Export Failed', 'error');
+    }
 });
 
 
@@ -2177,7 +2207,7 @@ function generateAssContent() {
         
         // Finalized coordinates (Fallback to 50/90 for imports)
         const posX = sub.x !== undefined ? sub.x : 50;
-        const posY = sub.y !== undefined ? sub.y : 90;
+        const posY = sub.y !== undefined ? sub.y : 50;
         const assX = Math.round((posX / 100) * playResX);
         const assY = Math.round((posY / 100) * playResY);
 
@@ -2189,6 +2219,7 @@ function generateAssContent() {
 
         const assSize = Math.round(sub.fontSize || 50);
         const rotation = sub.rotation || 0;
+        const assScale = Math.round((sub.scale || 1.0) * 100);
         const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
         const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
 
@@ -2196,6 +2227,7 @@ function generateAssContent() {
         let baseTags = `\\an${assAn}`;
         if (sub.fontOverride) baseTags += `\\fn${getFontName(sub.fontOverride)}`;
         baseTags += `\\fs${assSize}`;
+        baseTags += `\\fscx${assScale}\\fscy${assScale}`;
         if (rotation) baseTags += `\\frz${rotation}`;
 
         if (sub.color) {
@@ -2245,11 +2277,11 @@ function generateAssContent() {
         let finalPosTag = `\\pos(${assX},${assY})`; // Default
 
         if (effect === 'pop') {
-            animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx100\\fscy100)`;
+            animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
         } else if (effect === 'fade') {
             animTags = `\\alpha&HFF&\\t(0,${dur},1.0,\\alpha&H00&)`;
         } else if (effect === 'zoom-in') {
-            animTags = `\\fscx50\\fscy50\\t(0,${dur},1.0,\\fscx100\\fscy100)`;
+            animTags = `\\fscx${Math.round(assScale * 0.5)}\\fscy${Math.round(assScale * 0.5)}\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
         } else if (effect.startsWith('slide-')) {
             let startX = assX, startY = assY;
             const offset = Math.round(playResY * 0.1); // 10% screen offset
@@ -2271,8 +2303,10 @@ function generateAssContent() {
                 const sa = hex8.substring(7, 9);
                 const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
 
-                const shX = assX + sO;
-                const shY = assY + sO;
+                // Ghost Shadow offsets must be scale-aware for parity
+                const currentScale = sub.scale || 1.0;
+                const shX = Math.round(assX + (sO * currentScale));
+                const shY = Math.round(assY + (sO * currentScale));
                 
                 // For move, we need a separate move tag for the shadow.
                 let shadowPosTag = `\\pos(${shX},${shY})`;
@@ -2286,7 +2320,7 @@ function generateAssContent() {
                     shadowPosTag = `\\move(${sStartX},${sStartY},${shX},${shY},0,${dur})`;
                 }
 
-                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\blur${assBlur}\\shad0${animTags}`;
+                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${assBlur}\\shad0${animTags}`;
                 ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
                 if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
                 if (rotation) ghostTags += `\\frz${rotation}`;
@@ -2313,8 +2347,15 @@ function generateAssContent() {
 
 exportAssBtn.addEventListener('click', async () => {
     const assContent = generateAssContent();
-    const success = await ipcRenderer.invoke('save-ass', assContent);
-    if (success) console.log('Exported to ASS successfully');
+    const resultPath = await ipcRenderer.invoke('save-ass', assContent);
+    if (resultPath) {
+        const parts = resultPath.split('/');
+        const filename = parts.pop();
+        const folder = parts.pop();
+        showToast(`ASS saved: <b>${filename}</b> in /${folder}/`);
+    } else {
+        showToast('ASS Export Failed', 'error');
+    }
 });
 
 exportVideoBtn.addEventListener('click', async () => {
@@ -2617,7 +2658,7 @@ function renderRecentColors() {
 }
 
 // Other Property Inputs (Batch Support)
-[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop].forEach(input => {
+[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop].forEach(input => {
     input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
         const time = wavesurfer.getCurrentTime();
         const val = input.value;
@@ -2642,6 +2683,8 @@ function renderRecentColors() {
         if (input === subPosXInput) subPosXSlider.value = val;
         if (input === subPosYSlider) subPosYInput.value = parseFloat(val).toFixed(1);
         if (input === subPosYInput) subPosYSlider.value = val;
+        if (input === subScaleSlider) subScaleInput.value = val;
+        if (input === subScaleInput) subScaleSlider.value = val;
 
         
         let targetSubIds = selectedSubtitleIds;
@@ -2664,6 +2707,7 @@ function renderRecentColors() {
                     if (input === animKaraokePop) sub.karaokePop = checked;
                     if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val);
                     if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val);
+                    if (input === subScaleInput || input === subScaleSlider) sub.scale = parseFloat(val) / 100;
                 }
             });
             updatePreview(time);
@@ -2743,6 +2787,66 @@ resetRotationBtn.addEventListener('click', () => {
         updatePreview(time);
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
+});
+
+resetScaleBtn.addEventListener('click', () => {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
+    if (targetIds.length === 0) return;
+
+    pushToHistory();
+    targetIds.forEach(id => {
+        const sub = subtitles.find(s => s.id == id); // Loose equality for ID resilience
+        if (sub) sub.scale = 1.0;
+    });
+    
+    // Direct UI Feedback
+    subScaleInput.value = 100;
+    subScaleSlider.value = 100;
+    
+    updatePreview(time);
+    ipcRenderer.invoke('save-subtitles', subtitles);
+});
+
+resetPosXBtn.addEventListener('click', () => {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
+    if (targetIds.length === 0) return;
+
+    pushToHistory();
+    targetIds.forEach(id => {
+        const sub = subtitles.find(s => s.id == id);
+        if (sub) sub.x = 50.0;
+    });
+    
+    // Direct UI Feedback
+    subPosXInput.value = "50.0";
+    subPosXSlider.value = 50;
+    
+    updatePreview(time);
+    ipcRenderer.invoke('save-subtitles', subtitles);
+});
+
+resetPosYBtn.addEventListener('click', () => {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
+    if (targetIds.length === 0) return;
+
+    pushToHistory();
+    targetIds.forEach(id => {
+        const sub = subtitles.find(s => s.id == id);
+        if (sub) sub.y = 50.0;
+    });
+    
+    // Direct UI Feedback
+    subPosYInput.value = "50.0";
+    subPosYSlider.value = 50;
+    
+    updatePreview(time);
+    ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
 // Export Video with Progress
