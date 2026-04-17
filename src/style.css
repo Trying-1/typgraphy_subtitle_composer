@@ -79,7 +79,7 @@ body {
 .preview-viewport {
     flex: 1;
     position: relative;
-    overflow: visible;
+    overflow: hidden; /* Prevent panned canvas from bleeding into UI */
     display: flex;
     align-items: center;
     justify-content: center;

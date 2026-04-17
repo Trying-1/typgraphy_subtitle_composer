@@ -5,9 +5,10 @@ const iro = require('@jaames/iro');
 let wavesurfer;
 let subtitles = [];
 
-function hasCollision(subId, track, start, end) {
+function hasCollision(subId, track, start, end, excludeIds = []) {
     return subtitles.some(s => 
         s.id !== subId && 
+        !excludeIds.includes(s.id) &&
         (s.track ?? 0) === track && 
         !(end <= s.start || start >= s.end)
     );
@@ -29,8 +30,6 @@ let isResizingSidebar = false;
 let isResizingTimeline = false;
 let isSKeyPressed = false;
 let isRKeyPressed = false;
-let isXKeyPressed = false;
-let isYKeyPressed = false;
 let lastMouseY = 0;
 let lastMouseX = 0;
 let currentColorLayer = 'text'; // 'text', 'bg', 'shadow', or 'canvas'
@@ -38,7 +37,7 @@ let globalCanvasColor = '#000000';
 let canvasScale = 1.0;
 let canvasOffsetX = 0;
 let canvasOffsetY = 0;
-let isSpacePressed = false;
+let hasUserPannedOrZoomed = false; // Flag to track if we should auto-fit
 let currentBgImagePath = null;
 let currentBgPosX = 50;
 let currentBgPosY = 50;
@@ -55,6 +54,8 @@ let dragStartY = 0;
 let initialSubX = 50;
 let initialSubY = 50;
 let groupInitialStates = [];
+let isXKeyPressed = false;
+let isYKeyPressed = false;
 
 // DOM Elements
 const loadVideoBtn = document.getElementById('load-video-btn');
@@ -185,8 +186,16 @@ previewText.addEventListener('mousedown', (e) => {
         const activeSub = getActivePrimarySub(time);
         dragStartX = e.clientX;
         dragStartY = e.clientY;
-        initialSubX = activeSub ? (activeSub.x !== undefined ? activeSub.x : 50) : 50;
-        initialSubY = activeSub ? (activeSub.y !== undefined ? activeSub.y : 90) : 90;
+        
+        let startX = activeSub ? (activeSub.x ?? 0.5) : 0.5;
+        let startY = activeSub ? (activeSub.y ?? 0.8) : 0.8;
+        
+        // Migration check
+        if (startX > 1.2) startX /= 100;
+        if (startY > 1.2) startY /= 100;
+        
+        initialSubX = startX;
+        initialSubY = startY;
     }
     e.preventDefault();
 });
@@ -218,15 +227,37 @@ document.addEventListener('mousemove', (e) => {
         return;
     }
 
-    // 1b. Timeline Resizing (Adjusting height of bottom pane)
+    // 1b. Timeline Resizing
     if (isResizingTimeline) {
-        // App height minus cursor Y position gives us the new height from bottom
         const appHeight = document.documentElement.clientHeight;
         const newHeight = appHeight - e.clientY;
-        // Clamp it: min 150px, max 80% of window height
         const clampedHeight = Math.max(150, Math.min(appHeight * 0.8, newHeight));
         timelinePane.style.height = `${clampedHeight}px`;
-        updateCanvasSize(); // Ensure canvas scales if preview area shrinks
+        updateCanvasSize();
+        return;
+    }
+
+    // 1c. Canvas Panning
+    if (isPanningCanvas) {
+        hasUserPannedOrZoomed = true; // User is now taking manual control
+        canvasOffsetX += e.clientX - lastMouseX;
+        canvasOffsetY += e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+
+        // Stable clamping
+        const vW = previewViewport.offsetWidth || 1;
+        const vH = previewViewport.offsetHeight || 1;
+        const cW = videoContainer.offsetWidth * canvasScale;
+        const cH = videoContainer.offsetHeight * canvasScale;
+        
+        const limitX = (vW / 2) + (cW / 2) - 100;
+        const limitY = (vH / 2) + (cH / 2) - 100;
+
+        canvasOffsetX = Math.max(-limitX, Math.min(limitX, canvasOffsetX));
+        canvasOffsetY = Math.max(-limitY, Math.min(limitY, canvasOffsetY));
+
+        syncCanvasTransform();
         return;
     }
 
@@ -274,23 +305,26 @@ document.addEventListener('mousemove', (e) => {
         let mouseDX = (e.clientX - dragStartX) / viewportScale;
         let mouseDY = (e.clientY - dragStartY) / viewportScale;
 
-        // Axis Locking (X/Y keys)
-        if (isXKeyPressed) mouseDY = 0; // Lock to horizontal (X-axis)
-        if (isYKeyPressed) mouseDX = 0; // Lock to vertical (Y-axis)
+        // Axis Locking (Explicit X or Y keys only)
+        if (isXKeyPressed) {
+            mouseDY = 0; // Lock to horizontal
+        } else if (isYKeyPressed) {
+            mouseDX = 0; // Lock to vertical
+        }
         
-        // Convert pixel delta to percentage delta
-        const percX = (mouseDX * viewportScale) / rect.width * 100;
-        const percY = (mouseDY * viewportScale) / rect.height * 100;
+        // Convert pixel delta to normalized delta (0.0 - 1.0)
+        let normDX = (mouseDX * viewportScale) / rect.width;
+        let normDY = (mouseDY * viewportScale) / rect.height;
 
-        let x = initialSubX + percX;
-        let y = initialSubY + percY;
+        let x = initialSubX + normDX;
+        let y = initialSubY + normDY;
 
-        // Relax clamping
-        x = Math.max(-100, Math.min(200, x));
-        y = Math.max(-100, Math.min(200, y));
+        // Clamping (Allow roughly -100% to 200% reach)
+        x = Math.max(-1, Math.min(2, x));
+        y = Math.max(-1, Math.min(2, y));
 
-        previewText.style.left = `${x}%`;
-        previewText.style.top = `${y}%`;
+        previewText.style.left = `${(x * 100).toFixed(2)}%`;
+        previewText.style.top = `${(y * 100).toFixed(2)}%`;
         previewText.style.bottom = 'auto';
         
         if (activeSub) {
@@ -324,22 +358,47 @@ document.addEventListener('mouseup', () => {
 
 // Canvas Zoom & Pan
 function syncCanvasTransform() {
-    videoContainer.style.transform = `translate(${canvasOffsetX}px, ${canvasOffsetY}px) scale(${canvasScale})`;
+    // Combine base -50% centering with manual panning offsets
+    videoContainer.style.transform = `translate(calc(-50% + ${canvasOffsetX}px), calc(-50% + ${canvasOffsetY}px)) scale(${canvasScale})`;
     canvasZoomValue.textContent = Math.round(canvasScale * 100) + '%';
 }
 
 previewViewport.addEventListener('wheel', (e) => {
     if (e.ctrlKey) {
         e.preventDefault();
+        
         const delta = e.deltaY > 0 ? 0.9 : 1.1;
         const newScale = Math.max(0.1, Math.min(10, canvasScale * delta));
-        canvasScale = newScale;
-        syncCanvasTransform();
+        
+        if (newScale !== canvasScale) {
+            hasUserPannedOrZoomed = true; // User is now taking manual control
+            const vRect = previewViewport.getBoundingClientRect();
+            
+            // Calculate mouse position relative to the VISUAL center of the viewport
+            const mouseX = e.clientX - vRect.left;
+            const mouseY = e.clientY - vRect.top;
+            const vCenterX = vRect.width / 2;
+            const vCenterY = vRect.height / 2;
+
+            // Point on the canvas relative to its center, in UN-SCALED pixels
+            const canvasPointX = (mouseX - vCenterX - canvasOffsetX) / canvasScale;
+            const canvasPointY = (mouseY - vCenterY - canvasOffsetY) / canvasScale;
+
+            // Update scale
+            const oldScale = canvasScale;
+            canvasScale = newScale;
+
+            // Adjust offset to keep the point under the cursor
+            canvasOffsetX = mouseX - vCenterX - (canvasPointX * canvasScale);
+            canvasOffsetY = mouseY - vCenterY - (canvasPointY * canvasScale);
+
+            syncCanvasTransform();
+        }
     }
 }, { passive: false });
 
 previewViewport.addEventListener('mousedown', (e) => {
-    if (e.button === 1 || isSpacePressed) { // Middle click or Space+Left
+    if (e.button === 1) { // Middle click (Wheel click)
         isPanningCanvas = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
@@ -348,19 +407,15 @@ previewViewport.addEventListener('mousedown', (e) => {
     }
 });
 
-document.addEventListener('mousemove', (e) => {
-    if (isPanningCanvas) {
-        canvasOffsetX += e.clientX - lastMouseX;
-        canvasOffsetY += e.clientY - lastMouseY;
-        lastMouseX = e.clientX;
-        lastMouseY = e.clientY;
-        syncCanvasTransform();
-    }
-});
+// Consolidated into global mousemove выше
 
 canvasZoomInBtn.onclick = () => { canvasScale = Math.min(10, canvasScale * 1.2); syncCanvasTransform(); };
 canvasZoomOutBtn.onclick = () => { canvasScale = Math.max(0.1, canvasScale / 1.2); syncCanvasTransform(); };
-canvasZoomResetBtn.onclick = () => { canvasScale = 1.0; canvasOffsetX = 0; canvasOffsetY = 0; syncCanvasTransform(); };
+canvasZoomResetBtn.onclick = () => {
+    // Reset to Fit
+    hasUserPannedOrZoomed = false; // Re-enable auto-fit
+    updateCanvasSize();
+};
 
 // Initialize Wavesurfer
 function initWavesurfer() {
@@ -534,6 +589,97 @@ function getActivePrimarySub(time) {
     return allActiveSubs[0];
 }
 
+// --- GLOBAL STYLING ENGINE ---
+function applySubStyle(el, sub, currentTime = 0) {
+    if (!el || !sub) return;
+    
+    // 1. Text Content
+    if (sub.isRich) {
+        el.innerHTML = sub.text;
+    } else {
+        el.textContent = sub.text;
+    }
+
+    // 2. Base Styling
+    el.style.display = 'inline-block';
+    el.style.position = 'absolute';
+    el.style.color = sub.color || '#ffffff';
+    el.style.backgroundColor = sub.backgroundColor || 'transparent';
+    el.style.borderRadius = '4px';
+    el.style.fontFamily = sub.fontOverride || projectDefaultFont;
+    el.style.textAlign = sub.textAlign || 'center';
+    el.style.whiteSpace = 'pre';
+    el.style.lineHeight = '1.0';
+    el.style.textRendering = 'geometricPrecision';
+
+    // 3. Scaling & Font Size
+    const subScale = sub.scale !== undefined ? sub.scale : 1.0;
+    const finalFontSize = (sub.fontSize || 50) * subScale;
+    el.style.fontSize = `${finalFontSize}px`;
+    
+    const hasBg = sub.backgroundColor && sub.backgroundColor !== 'transparent' && sub.backgroundColor !== 'rgba(0,0,0,0)';
+    el.style.padding = hasBg ? `${4 * subScale}px` : '0';
+
+    // 4. Wrap Width
+    const wrapPercent = sub.wrapWidth || 100;
+    let playResX = 1920;
+    const ratio = aspectRatioSelector.value;
+    if (['9/16', '1/1', '4/5'].includes(ratio)) playResX = 1080;
+    el.style.maxWidth = `${(playResX * wrapPercent) / 100}px`;
+    el.style.width = 'fit-content';
+    el.style.marginRight = '-10000px';
+
+    // 5. Position (0.0 - 1.0 Normalized)
+    let posX = parseFloat(sub.x);
+    let posY = parseFloat(sub.y);
+    if (isNaN(posX)) posX = 0.5;
+    if (isNaN(posY)) posY = 0.8;
+    // Migration: Handle old 0-100 values
+    if (posX > 1.2) posX /= 100;
+    if (posY > 1.2) posY /= 100;
+
+    el.style.left = `${(posX * 100).toFixed(2)}%`;
+    el.style.top = `${(posY * 100).toFixed(2)}%`;
+
+    // 6. Transform (Alignment, Scale, Rotation)
+    const subAlign = sub.textAlign || 'center';
+    const rotation = sub.rotation || 0;
+    let tx = '-50%';
+    if (subAlign === 'left') tx = '0%';
+    else if (subAlign === 'right') tx = '-100%';
+
+    let originX = '50%';
+    if (subAlign === 'left') originX = '0%';
+    else if (subAlign === 'right') originX = '100%';
+
+    el.style.transformOrigin = `${originX} 50%`;
+    el.style.transform = `translate(${tx}, -50%) scale(1.0) rotate(${rotation}deg)`;
+
+    // 7. Shadow
+    const isShadowEnabled = sub.shadowEnabled ?? true;
+    if (isShadowEnabled) {
+        const sx = (sub.shadowX ?? 2) * subScale;
+        const sy = (sub.shadowY ?? 2) * subScale;
+        const sB = (sub.shadowBlur ?? 4) * subScale;
+        const sC = sub.shadowColor || '#000000cc';
+        el.style.textShadow = `${sx}px ${sy}px ${sB}px ${sC}`;
+    } else {
+        el.style.textShadow = 'none';
+    }
+
+    // 8. Animation (if currentTime provided)
+    if (currentTime > 0) {
+        const effect = sub.entranceEffect || 'none';
+        const dur = sub.animDuration || 300;
+        const elapsed = (currentTime - sub.start) * 1000;
+        el.style.animation = 'none';
+        el.offsetHeight; // trigger reflow
+        if (effect !== 'none' && elapsed >= 0 && elapsed <= dur + 100) {
+            el.style.animation = `anim-${effect} ${dur}ms ease-out forwards`;
+        }
+    }
+}
+
 function updatePreview(time) {
     // Multi-Track: Find ALL active subs at the current time
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
@@ -546,133 +692,6 @@ function updatePreview(time) {
     const overlay = document.getElementById('subtitle-overlay');
     overlay.querySelectorAll('.preview-text-secondary').forEach(el => el.remove());
 
-    // Helper: Apply visual styles to a text element for a given sub
-    const applySubStyle = (el, sub) => {
-        if (sub.isRich) {
-            el.innerHTML = sub.text;
-        } else {
-            el.textContent = sub.text;
-        }
-        el.style.display = 'inline-block';
-        el.style.color = sub.color || '#ffffff';
-        el.style.backgroundColor = sub.backgroundColor || 'transparent';
-        el.style.borderRadius = '4px';
-        
-        // Final font size is now 1:1 with the resolution (e.g. 50 in UI = 50px rendered)
-        // Viewport scale is handled by the container's CSS transform
-        const subScale = sub.scale !== undefined ? sub.scale : 1.0;
-        const finalFontSize = (sub.fontSize || 50) * subScale;
-        
-        // CSS padding (4px * scale) matches ASS Outline (4 * scale) for OpaqueBox parity
-        const hasBg = sub.backgroundColor && sub.backgroundColor !== 'transparent';
-        const finalPadding = 4 * subScale;
-        el.style.padding = hasBg ? `${finalPadding}px` : '0';
-        
-        el.style.fontSize = `${finalFontSize}px`;
-        el.style.lineHeight = '1.0';
-        el.style.verticalAlign = 'middle';
-        el.style.fontKerning = 'none'; // Disable browser-specific kerning
-        el.style.fontVariantLigatures = 'none'; // Disable ligatures for parity
-        el.style.textRendering = 'geometricPrecision'; // Use mathematical positioning
-        el.style.whiteSpace = 'pre'; // Avoid trailing space trimming differences
-        
-        const wrapPercent = sub.wrapWidth || 100;
-        const textAlign = sub.textAlign || 'center';
-        
-        // Wrap width is relative to 1:1 resolution, not affected by subScale units
-        let playResX = 1920;
-        const ratio = aspectRatioSelector.value;
-        if (ratio === '9/16') { playResX = 1080; }
-        else if (ratio === '1/1') { playResX = 1080; }
-        else if (ratio === '4/5') { playResX = 1080; }
-        
-        const wrapPx = (playResX * wrapPercent) / 100;
-        
-        el.style.maxWidth = `${wrapPx}px`;
-        el.style.width = 'fit-content';
-        el.style.marginRight = '-10000px';
-        el.style.textAlign = textAlign;
-
-        const rotation = sub.rotation || 0;
-        const posY = sub.y !== undefined ? sub.y : 90;
-        el.style.top = `${posY}%`;
-        el.style.left = `${sub.x !== undefined ? sub.x : 50}%`;
-        el.style.position = 'absolute';
-        el.style.display = 'inline-block';
-        
-        el.style.fontFamily = sub.fontOverride || projectDefaultFont;
-        
-        // Shadow: units are now pre-scaled to match direct Font Size scaling
-        const isShadowEnabled = sub.shadowEnabled ?? true;
-        const sx = (isShadowEnabled ? (sub.shadowX ?? 2) : 0) * subScale;
-        const sy = (isShadowEnabled ? (sub.shadowY ?? 2) : 0) * subScale;
-        const sB = (isShadowEnabled ? (sub.shadowBlur ?? 4) : 0) * subScale;
-        const sC = sub.shadowColor || '#000000cc';
-        
-        el.style.textShadow = isShadowEnabled ? `${sx}px ${sy}px ${sB}px ${sC}` : 'none';
-        
-        const subAlign = sub.textAlign || 'center';
-        el.style.textAlign = subAlign;
-        
-        // Calibration for Asymmetric Shadow and Blur Drift
-        // Libass includes both shadow and blur expansions in its bounding box \an logic.
-        let txOffset = 0;
-        let tyOffset = -sy / 2; // Vertical middle is shifted by half the shadow height
-
-        let txBase = '-50%';
-        if (subAlign === 'left') {
-            txBase = '0%';
-            // Libass block edge is at X. If there's blur, the block extends left of the text.
-            // To keep the block edge at X, text must be shifted RIGHT by the blur amount.
-            txOffset = sB; 
-        } else if (subAlign === 'right') {
-            txBase = '-100%';
-            // Right edge is the shadow + blur edge. Text is shifted LEFT by (shadow + blur).
-            txOffset = -sx - sB;
-        } else {
-            // Center
-            // Blur is symmetric, so it doesn't shift the center point. Only shadow does.
-            txOffset = -sx / 2;
-        }
-
-        const finalTx = `calc(${txBase} + ${txOffset.toFixed(2)}px)`;
-        const finalTy = `calc(-50% + ${tyOffset.toFixed(2)}px)`;
-
-        let originX = '50%';
-        if (subAlign === 'left') originX = '0%';
-        else if (subAlign === 'right') originX = '100%';
-        el.style.transformOrigin = `${originX} 50%`;
-
-        el.style.setProperty('--tx', finalTx);
-        el.style.setProperty('--ty', finalTy);
-        el.style.setProperty('--tr', `${rotation}deg`);
-
-        // Animation logic
-        const entranceEffect = sub.entranceEffect || 'none';
-        const animDuration = sub.animDuration || 300;
-        const elapsed = (time - sub.start) * 1000;
-
-        el.style.animation = 'none';
-        el.offsetHeight; // force reflow
-
-        if (entranceEffect !== 'none' && elapsed >= 0 && elapsed <= animDuration + 100) {
-            el.style.animation = `anim-${entranceEffect} ${animDuration}ms ease-out forwards`;
-        }
-
-        if (sub.x !== undefined && sub.y !== undefined) {
-            el.style.left = `${sub.x}%`;
-            el.style.top = `${sub.y}%`;
-            el.style.bottom = 'auto';
-            // Unit-based scaling: sub.scale is already in fontSize/shadow, so we only rotate
-            el.style.transform = `translate(${finalTx}, ${finalTy}) rotate(${rotation}deg)`;
-        } else {
-            el.style.left = '50%';
-            el.style.top = 'auto';
-            el.style.bottom = '10%';
-            el.style.transform = `translate(${finalTx}, 0) rotate(${rotation}deg)`;
-        }
-    };
-
     // Render secondary subs first (behind primary)
     secondarySubs.forEach(sub => {
         const el = document.createElement('div');
@@ -680,7 +699,7 @@ function updatePreview(time) {
         el.style.pointerEvents = 'auto'; // Interactive for selection
         el.style.cursor = 'pointer';
         el.style.opacity = '0.7'; // Subtle visual distinction
-        applySubStyle(el, sub);
+        applySubStyle(el, sub, time);
         
         // Make selectable and seamlessly draggable by clicking
         el.addEventListener('mousedown', (e) => {
@@ -702,18 +721,25 @@ function updatePreview(time) {
             isDraggingText = true;
             dragStartX = e.clientX;
             dragStartY = e.clientY;
-            initialSubX = sub.x !== undefined ? sub.x : 50;
-            initialSubY = sub.y !== undefined ? sub.y : 90;
+
+            let startX = sub.x ?? 0.5;
+            let startY = sub.y ?? 0.8;
+            
+            // Migration check
+            if (startX > 1.2) startX /= 100;
+            if (startY > 1.2) startY /= 100;
+
+            initialSubX = startX;
+            initialSubY = startY;
         });
 
         // Insert before preview-wrap-box so primary stays on top
         overlay.insertBefore(el, overlay.firstChild);
     });
 
-    // Render primary sub on the main preview-text element
     const activeSub = primarySub;
     if (activeSub) {
-        applySubStyle(previewText, activeSub);
+        applySubStyle(previewText, activeSub, time);
         previewText.style.opacity = '1';
         
         // Wrap box reset
@@ -784,10 +810,11 @@ function updatePreview(time) {
                 c.classList.toggle('active', c.dataset.value === activeFont);
             });
 
-            subPosXInput.value = (activeSub.x ?? 50).toFixed(1);
-            subPosXSlider.value = activeSub.x ?? 50;
-            subPosYInput.value = (activeSub.y ?? 50).toFixed(1);
-            subPosYSlider.value = activeSub.y ?? 50;
+            // Normalized to UI (0-100)
+            subPosXInput.value = ((activeSub.x ?? 0.5) * 100).toFixed(1);
+            subPosXSlider.value = (activeSub.x ?? 0.5) * 100;
+            subPosYInput.value = ((activeSub.y ?? 0.8) * 100).toFixed(1);
+            subPosYSlider.value = (activeSub.y ?? 0.8) * 100;
             
             subWrapInput.value = activeSub.wrapWidth || 95;
             subWrapSlider.value = activeSub.wrapWidth || 95;
@@ -1223,10 +1250,13 @@ function renderSubtitleTrack() {
             let dx = e.clientX - startX;
             let dy = e.clientY - startY;
 
-            // Axis Locking (X/Y keys)
+            // Axis Locking (Explicit X or Y keys only)
             if (isDraggingBlock) {
-                if (isXKeyPressed) dy = 0; // Lock to horizontal (X-axis)
-                if (isYKeyPressed) dx = 0; // Lock to vertical (Y-axis)
+                if (isXKeyPressed) {
+                    dy = 0; // Lock to horizontal
+                } else if (isYKeyPressed) {
+                    dx = 0; // Lock to vertical
+                }
             }
 
             const containerWidth = subtitleTrack.offsetWidth;
@@ -1281,13 +1311,30 @@ function renderSubtitleTrack() {
                     }
                 }
             } else if (isDraggingBlock) {
-                const primaryInitial = groupInitialStates.find(s => s.id === sub.id);
-                if (!primaryInitial) return;
-
-                const rawNewStart = (startX - dxPercent / 100 * duration); // Wrong math direction? 
-                // Let's use simpler delta.
                 const deltaTime = (dxPercent / 100) * duration;
                 const deltaTrack = Math.round(dy / rowHeight);
+
+                // Validation Step: Can the WHOLE group move to these coordinates?
+                let canMoveHorizontal = true;
+                let canMoveVertical = true;
+
+                groupInitialStates.forEach(state => {
+                    const blockDur = state.end - state.start;
+                    const potS = state.start + deltaTime;
+                    const potT = state.track + deltaTrack;
+                    
+                    // Check horizontal move validity
+                    if (hasCollision(state.id, state.track, potS, potS + blockDur, selectedSubtitleIds)) {
+                        canMoveHorizontal = false;
+                    }
+                    // Check vertical move validity (check against potential horizontal if horizontal was valid)
+                    if (hasCollision(state.id, potT, state.start, state.end, selectedSubtitleIds)) {
+                        canMoveVertical = false;
+                    }
+                });
+
+                const finalDTime = canMoveHorizontal ? deltaTime : 0;
+                const finalDTrack = canMoveVertical ? deltaTrack : 0;
 
                 // Update ALL selected segments
                 groupInitialStates.forEach(state => {
@@ -1295,10 +1342,10 @@ function renderSubtitleTrack() {
                     if (!groupSub) return;
 
                     const blockDur = state.end - state.start;
-                    let newS = state.start + deltaTime;
+                    let newS = state.start + finalDTime;
                     
-                    // Simple snapping for primary sub only to avoid complex group snapping collisions
-                    if (groupSub.id === sub.id) {
+                    // Snapping for primary sub only
+                    if (groupSub.id === sub.id && canMoveHorizontal) {
                         const snappedS = findSnapTime(newS);
                         const snappedE = findSnapTime(newS + blockDur);
                         if (snappedS !== newS) newS = snappedS;
@@ -1308,7 +1355,7 @@ function renderSubtitleTrack() {
                     if (newS < 0) newS = 0;
                     if (newS + blockDur > duration) newS = duration - blockDur;
 
-                    let targetTrack = Math.max(0, state.track + deltaTrack);
+                    let targetTrack = Math.max(0, state.track + finalDTrack);
 
                     // Update sub object
                     groupSub.start = newS;
@@ -2175,19 +2222,26 @@ function updateCanvasSize() {
     const maxH = parent.clientHeight - 40;
     
     viewportScale = Math.min(maxW / targetW, maxH / targetH);
+
+    // Initial Auto-Fit
+    if (!hasUserPannedOrZoomed) {
+        canvasScale = viewportScale;
+        canvasOffsetX = 0;
+        canvasOffsetY = 0;
+    }
     
     // Set internal resolution to 1:1 with target
     // We use actual pixels internally, and scale the entire container visually
     videoContainer.style.width = `${targetW}px`;
     videoContainer.style.height = `${targetH}px`;
-    videoContainer.style.boxSizing = 'content-box'; // Crucial for pixel-perfect percentages
-    videoContainer.style.border = 'none'; // Ensure no border offsets coordinates
+    videoContainer.style.boxSizing = 'content-box';
+    videoContainer.style.border = 'none';
     
-    // Use scaling AND centering
     videoContainer.style.position = 'absolute';
     videoContainer.style.left = '50%';
     videoContainer.style.top = '50%';
-    videoContainer.style.transform = `translate(-50%, -50%) scale(${viewportScale})`;
+    // Transform is now handled exclusively by syncCanvasTransform()
+    syncCanvasTransform();
 }
 
 window.addEventListener('resize', updateCanvasSize);
@@ -2381,7 +2435,6 @@ window.addEventListener('keydown', (e) => {
     }
 
 
-    if (e.key === ' ') isSpacePressed = true;
     if (e.key.toLowerCase() === 's') isSKeyPressed = true;
     if (e.key.toLowerCase() === 'r') isRKeyPressed = true;
     if (e.key.toLowerCase() === 'x') isXKeyPressed = true;
@@ -2453,7 +2506,6 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-    if (e.key === ' ') isSpacePressed = false;
     if (e.key.toLowerCase() === 's') isSKeyPressed = false;
     if (e.key.toLowerCase() === 'r') isRKeyPressed = false;
     if (e.key.toLowerCase() === 'x') isXKeyPressed = false;
@@ -2519,10 +2571,27 @@ function generateAssContent() {
     
     subtitles.forEach((sub) => {
         let text = sub.text.replace(/\n/g, '\\N');
-        let shadowVersion = text; // Version for the ghost layer
+        let shadowText = text; // Version for the ghost layer
+
+        const subScale = sub.scale || 1.0;
+        const rotation = sub.rotation || 0;
+        const assSize = ((sub.fontSize || 50) * subScale).toFixed(2);
+        const assScale = 100;
+
+        const start = formatAssTime(sub.start);
+        const end = formatAssTime(sub.end);
         
+        // Migration/Normalization check
+        let posX = sub.x ?? 0.5;
+        let posY = sub.y ?? 0.8;
+        if (posX > 1.2) posX /= 100;
+        if (posY > 1.2) posY /= 100;
+
+        const assX = (posX * playResX).toFixed(2);
+        const assY = (posY * playResY).toFixed(2);
+
+        // Rich Text Handling
         if (sub.isRich) {
-            // Base properties for recovery
             const baseColorHex = sub.color || '#ffffffff';
             const br = baseColorHex.substring(1,3);
             const bg = baseColorHex.substring(3,5);
@@ -2530,7 +2599,6 @@ function generateAssContent() {
             let recoveryTags = `\\c&H${bb}${bg}${br}&`;
             if (sub.fontOverride) recoveryTags += `\\fn${getFontName(sub.fontOverride)}`;
 
-            // 1. Primary Text Version
             text = text.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
                 const r = rgb.substring(0, 2);
                 const g = rgb.substring(2, 4);
@@ -2539,28 +2607,17 @@ function generateAssContent() {
             });
             text = text.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
 
-            // 2. Shadow Version (For the Ghost Layer)
-            // We use the highlightShadowColor instead of the text highlightColor
             const hShadowHex = sub.highlightShadowColor || sub.shadowColor || '#000000ff';
             const hsr = hShadowHex.substring(1,3);
             const hsg = hShadowHex.substring(3,5);
             const hsb = hShadowHex.substring(5,7);
             const hShadowTag = `\\c&H${hsb}${hsg}${hsr}&`;
 
-            shadowVersion = shadowVersion.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
+            shadowText = shadowText.replace(/<span style="color: #([0-9a-fA-F]{6});?">(.*?)<\/span>/gi, (match, rgb, content) => {
                 return `{${hShadowTag}}${content}{${recoveryTags}}`;
             });
-            shadowVersion = shadowVersion.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
+            shadowText = shadowText.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
         }
-        
-        const start = formatAssTime(sub.start);
-        const end = formatAssTime(sub.end);
-        
-        // Finalized coordinates (Floating point for sub-pixel accuracy)
-        const posX = sub.x !== undefined ? sub.x : 50;
-        const posY = sub.y !== undefined ? sub.y : 50;
-        const assX = ((posX / 100) * playResX).toFixed(2);
-        const assY = ((posY / 100) * playResY).toFixed(2);
 
         // Alignment Anchor (\an4=Left, \an5=Center, \an6=Right)
         const subAlign = sub.textAlign || 'center';
@@ -2568,10 +2625,29 @@ function generateAssContent() {
         if (subAlign === 'left') assAn = 4;
         else if (subAlign === 'right') assAn = 6;
 
-        const rotation = sub.rotation || 0;
-        const subScale = sub.scale || 1.0;
-        const assSize = ((sub.fontSize || 50) * subScale).toFixed(2);
-        const assScale = 100; // Unity scale for layout engines, scaling is baked into assSize
+        // Shadow Compensation for Libass parity (Aligning text center vs total box center)
+        const shadowOX = sub.shadowX ?? 2;
+        const shadowOY = sub.shadowY ?? 2;
+        const sB = sub.shadowBlur ?? 4;
+        
+        let compX = 0;
+        let compY = (shadowOY * subScale) / 2; // Vertical center compensation
+        
+        if (subAlign === 'center') {
+            compX = (shadowOX * subScale) / 2;
+        } else if (subAlign === 'right') {
+            compX = (shadowOX * subScale); // Aligning right edge includes shadow
+        }
+        
+        // Multi-layer Mode check: If we use a separate shadow layer, 
+        // the primary text is exported with \shad0, so its box DOES NOT drift.
+        const isShadowEnabled = sub.shadowEnabled ?? true;
+        const shadowVersion = isShadowEnabled ? (sub.shadowColor || "#000000cc") : null;
+        const isMultiLayer = !!shadowVersion;
+
+        const finalAssX = isMultiLayer ? parseFloat(assX) : (parseFloat(assX) + compX);
+        const finalAssY = isMultiLayer ? parseFloat(assY) : (parseFloat(assY) + compY);
+
         const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
         const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
 
@@ -2601,9 +2677,6 @@ function generateAssContent() {
         }
 
         // Shadow Logic — use per-axis offsets matching preview (sub.shadowX/Y)
-        const shadowOX = sub.shadowX ?? 2;
-        const shadowOY = sub.shadowY ?? 2;
-        const sB = sub.shadowBlur ?? 4;
         const sC = sub.shadowColor || '#000000cc';
 
         // Margin Logic (for Wrap Width) - No longer needs scale adjustment since fs handles it
@@ -2624,7 +2697,7 @@ function generateAssContent() {
         const effect = sub.entranceEffect || 'none';
         const dur = sub.animDuration || 300;
         let animTags = "";
-        let finalPosTag = `\\pos(${assX},${assY})`; // Default
+        let finalPosTag = `\\pos(${finalAssX.toFixed(2)},${finalAssY.toFixed(2)})`; // Calibrated
 
         if (effect === 'pop') {
             animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
@@ -2676,7 +2749,7 @@ function generateAssContent() {
                 if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
                 if (rotation) ghostTags += `\\frz${rotation}`;
 
-                assContent += `Dialogue: ${(sub.track ?? 0) * 2},${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowVersion}\n`;
+                assContent += `Dialogue: ${(sub.track ?? 0) * 2},${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowText}\n`;
                 
                 // Primary layer
                 let primaryTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale.toFixed(0)}\\blur0\\shad0${animTags}`;
@@ -3057,8 +3130,8 @@ function renderRecentColors() {
                     if (input === subShadowBlur || input === subShadowBlurInput) sub.shadowBlur = parseInt(val);
                     if (input === subShadowEnabled) sub.shadowEnabled = checked;
                     if (input === animKaraokePop) sub.karaokePop = checked;
-                    if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val);
-                    if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val);
+                    if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val) / 100;
+                    if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val) / 100;
                     if (input === subScaleInput || input === subScaleSlider) sub.scale = parseFloat(val) / 100;
                 }
             });
@@ -3170,7 +3243,10 @@ resetPosXBtn.addEventListener('click', () => {
     pushToHistory();
     targetIds.forEach(id => {
         const sub = subtitles.find(s => s.id == id);
-        if (sub) sub.x = 50.0;
+        if (sub) {
+            sub.x = 0.5;
+            sub.y = 0.8;
+        }
     });
     
     // Direct UI Feedback
@@ -3190,12 +3266,12 @@ resetPosYBtn.addEventListener('click', () => {
     pushToHistory();
     targetIds.forEach(id => {
         const sub = subtitles.find(s => s.id == id);
-        if (sub) sub.y = 50.0;
+        if (sub) sub.y = 0.8;
     });
     
     // Direct UI Feedback
-    subPosYInput.value = "50.0";
-    subPosYSlider.value = 50;
+    subPosYInput.value = "80.0";
+    subPosYSlider.value = 80;
     
     updatePreview(time);
     ipcRenderer.invoke('save-subtitles', subtitles);
