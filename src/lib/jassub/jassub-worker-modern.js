@@ -1,0 +1,1 @@
+Couldn't find the requested file /dist/jassub-worker-modern.js in jassub.

@@ -1,4 +1,6 @@
 const { ipcRenderer } = require('electron');
+const fs = require('fs');
+const path = require('path');
 const WaveSurfer = require('wavesurfer.js');
 const iro = require('@jaames/iro');
 
@@ -63,6 +65,173 @@ const loadAudioBtn = document.getElementById('load-audio-btn');
 const importSubtitlesBtn = document.getElementById('import-subtitles-btn');
 const exportSrtBtn = document.getElementById('export-srt-btn');
 const exportAssBtn = document.getElementById('export-ass-btn');
+
+const mainVideo = document.getElementById('main-video');
+const videoContainer = document.getElementById('video-container');
+
+// --- JASSUB (WASM Libass) Initialization ---
+let jassubInstance = null;
+let jassubActive = false; // Flag to track if JASSUB is successfully rendering
+
+function initJassub() {
+    if (!mainVideo) return;
+    const jassubCanvas = document.getElementById('jassub-canvas');
+    const statusBadge = document.getElementById('wasm-status-badge');
+
+    if (jassubInstance) {
+        jassubInstance.destroy();
+        jassubInstance = null;
+    }
+
+    try {
+        const baseUrl = location.href.substring(0, location.href.lastIndexOf('/') + 1);
+        const workerUrl = baseUrl + 'lib/jassub/jassub-worker.bundle.js';
+
+        // --- BLOB URL HACK for WASM & FONT ---
+        // Fetching file:// from a worker is blocked by Electron's security.
+        let wasmUrl = '';
+        let defaultFontUrl = '';
+        try {
+            const wasmLocalPath = path.join(__dirname, 'lib/jassub/jassub-worker.wasm');
+            const wasmBuffer = fs.readFileSync(wasmLocalPath);
+            wasmUrl = URL.createObjectURL(new Blob([wasmBuffer], { type: 'application/wasm' }));
+            
+            const fontLocalPath = path.join(__dirname, 'lib/jassub/default.woff2');
+            const fontBuffer = fs.readFileSync(fontLocalPath);
+            defaultFontUrl = URL.createObjectURL(new Blob([fontBuffer], { type: 'font/woff2' }));
+            
+            console.log('[DEBUG] WASM & Font Blob URLs created');
+        } catch (err) {
+            console.error('[DEBUG] Failed to create Blob URLs:', err);
+            wasmUrl = baseUrl + 'lib/jassub/jassub-worker.wasm';
+            defaultFontUrl = baseUrl + 'lib/jassub/default.woff2';
+        }
+
+        const jassubFonts = (cachedFonts || []).map(f => f.path);
+
+        console.log('[DEBUG] JASSUB Init started. Worker:', workerUrl);
+        
+        // Handle potential IIFE export wrapping (JASSUB.default)
+        const JassubClass = (typeof JASSUB !== 'undefined' && JASSUB.default) ? JASSUB.default : JASSUB;
+        
+        if (typeof JassubClass === 'undefined' || typeof JassubClass !== 'function') {
+             if (statusBadge) statusBadge.textContent = 'WASM: CLASS_MISSING';
+             throw new Error('JASSUB library not found on window. Check script tags.');
+        }
+
+        console.log('[DEBUG] JASSUB Class found, instantiating...');
+
+        // Minimal valid ASS content to satisfy the parser during initialization
+        const minimalAss = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080';
+
+        jassubInstance = new JassubClass({
+            // video: mainVideo, // Removed: We will handle rendering manually for better editor control
+            canvas: jassubCanvas,
+            workerUrl: workerUrl,
+            wasmUrl: wasmUrl,
+            modernWasmUrl: wasmUrl, // Fallback
+            subContent: minimalAss,
+            availableFonts: {
+                'liberation sans': defaultFontUrl
+            },
+            defaultFont: 'liberation sans',
+            fonts: jassubFonts,
+            debug: true
+        });
+        
+        console.log('[DEBUG] JASSUB Instance created, waiting for ready promise...');
+
+        jassubInstance.ready.then(() => {
+             console.log('[DEBUG] JASSUB PROMISE RESOLVED');
+             jassubActive = true;
+             if (statusBadge) {
+                 statusBadge.textContent = 'WASM: ACTIVE';
+                 statusBadge.classList.replace('inactive', 'active');
+             }
+             updatePreview(wavesurfer.getCurrentTime());
+             syncJassub();
+        }).catch(err => {
+             console.error('[DEBUG] JASSUB PROMISE REJECTED:', err);
+             jassubActive = false;
+             if (statusBadge) {
+                 statusBadge.textContent = 'WASM: FAILED (' + (err.message || 'Error') + ')';
+                 statusBadge.title = err.stack || '';
+             }
+        });
+    } catch (e) {
+        console.error('Fatal JASSUB Error:', e);
+        jassubActive = false;
+        if (statusBadge) statusBadge.textContent = 'WASM: ERROR (' + e.message + ')';
+    }
+}
+
+// Sync JASSUB with the latest subtitle data
+// Performance optimizations for JASSUB
+let isJassubSyncing = false;
+let pendingJassubSync = false;
+let lastJassubWidth = 0;
+let lastJassubHeight = 0;
+
+// Sync JASSUB with the latest subtitle data
+async function syncJassub() {
+    if (!jassubInstance) return;
+    
+    // Concurrency Guard: Don't stack multiple syncs
+    if (isJassubSyncing) {
+        pendingJassubSync = true;
+        return;
+    }
+    
+    isJassubSyncing = true;
+    pendingJassubSync = false;
+
+    try {
+        await jassubInstance.ready;
+        
+        // --- THROTTLED RESIZE SYNC ---
+        const container = document.getElementById('video-container');
+        const rect = container.getBoundingClientRect();
+        
+        // Only update WASM internal canvas resolution if container or ratio changed
+        if (Math.abs(rect.width - lastJassubWidth) > 2 || Math.abs(rect.height - lastJassubHeight) > 2) {
+            const ratio = document.getElementById('aspect-ratio-selector').value;
+            let internalWidth = 1920, internalHeight = 1080;
+            if (ratio === '9/16') { internalWidth = 1080; internalHeight = 1920; }
+            else if (ratio === '1/1') { internalWidth = 1080; internalHeight = 1080; }
+            else if (ratio === '4/5') { internalWidth = 1080; internalHeight = 1350; }
+
+            if (jassubInstance.renderer) {
+                await jassubInstance.renderer._resizeCanvas(rect.width, rect.height, internalWidth, internalHeight);
+                lastJassubWidth = rect.width;
+                lastJassubHeight = rect.height;
+            }
+        }
+
+        const fullAss = generateAssContent();
+        if (jassubInstance.renderer && typeof jassubInstance.renderer.setTrack === 'function') {
+            await jassubInstance.renderer.setTrack(fullAss);
+            
+            // Final Draw
+            const currentTime = wavesurfer ? wavesurfer.getCurrentTime() : 0;
+            jassubInstance.renderer._draw(currentTime, true);
+        }
+    } catch (e) {
+        console.warn('[DEBUG] syncJassub failed:', e);
+    } finally {
+        isJassubSyncing = false;
+        // If an update was requested while we were busy, run it now (Latest State)
+        if (pendingJassubSync) {
+            syncJassub();
+        }
+    }
+}
+
+// Re-init JASSUB when video changes
+mainVideo?.addEventListener('loadedmetadata', () => {
+    initJassub();
+    syncJassub();
+});
+
 const exportVideoBtn = document.getElementById('export-video-btn');
 const playPauseBtn = document.getElementById('play-pause-btn');
 const currentTimeEl = document.getElementById('current-time');
@@ -71,7 +240,7 @@ const zoomSlider = document.getElementById('zoom-slider');
 const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
 const clearMarkersBtn = document.getElementById('clear-markers-btn');
 let projectDefaultFont = 'Arial';
-const fontSelector = { value: 'Arial', addEventListener: () => {} }; // Mock for internal compatibility if needed, or better, refactor it out
+const fontSelector = { value: 'Arial', addEventListener: () => {} }; 
 const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
 const clearSubtitlesBtn = document.getElementById('clear-subtitles-btn');
 const timelineContainer = document.getElementById('timeline-container');
@@ -84,8 +253,6 @@ const subtitleList = document.getElementById('subtitle-list');
 const previewText = document.getElementById('preview-text');
 const previewWrapBox = document.getElementById('preview-wrap-box');
 const subFontOverride = document.getElementById('sub-font-chips');
-const mainVideo = document.getElementById('main-video');
-const videoContainer = document.getElementById('video-container');
 const subPropsPanel = document.getElementById('sub-props-panel');
 const subSizeInput = document.getElementById('sub-size');
 const subSizeSlider = document.getElementById('sub-size-slider');
@@ -331,6 +498,7 @@ document.addEventListener('mousemove', (e) => {
             activeSub.x = x;
             activeSub.y = y;
             updatePreview(time);
+            syncJassub(); // Live update JASSUB while dragging
         }
     }
 });
@@ -644,16 +812,16 @@ function applySubStyle(el, sub, currentTime = 0) {
     // 6. Transform (Alignment, Scale, Rotation)
     const subAlign = sub.textAlign || 'center';
     const rotation = sub.rotation || 0;
-    let tx = '-50%';
-    if (subAlign === 'left') tx = '0%';
-    else if (subAlign === 'right') tx = '-100%';
+    let txBase = '-50%';
+    if (subAlign === 'left') txBase = '0%';
+    else if (subAlign === 'right') txBase = '-100%';
 
     let originX = '50%';
     if (subAlign === 'left') originX = '0%';
     else if (subAlign === 'right') originX = '100%';
 
     el.style.transformOrigin = `${originX} 50%`;
-    el.style.transform = `translate(${tx}, -50%) scale(1.0) rotate(${rotation}deg)`;
+    el.style.transform = `translate(${txBase}, -50%) scale(1.0) rotate(${rotation}deg)`;
 
     // 7. Shadow
     const isShadowEnabled = sub.shadowEnabled ?? true;
@@ -666,6 +834,18 @@ function applySubStyle(el, sub, currentTime = 0) {
     } else {
         el.style.textShadow = 'none';
     }
+
+    // 8. Visibility Transition for JASSUB
+    // If JASSUB is active, hide HTML visual but keep it interactive.
+    if (jassubActive) {
+        el.style.opacity = '0'; 
+    } else {
+        // Fallback: show HTML at reduced opacity for secondary subs
+        el.style.opacity = (el === previewText) ? '1' : '0.4';
+    }
+    
+    el.style.pointerEvents = 'auto'; 
+    el.style.cursor = 'move';
 
     // 8. Animation (if currentTime provided)
     if (currentTime > 0) {
@@ -681,11 +861,9 @@ function applySubStyle(el, sub, currentTime = 0) {
 }
 
 function updatePreview(time) {
-    // Multi-Track: Find ALL active subs at the current time
+    // Multi-Track Interaction Layer: Still needed for dragging/selection
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
-    
     const primarySub = getActivePrimarySub(time);
-    // Secondary subs = all other active subs
     const secondarySubs = allActiveSubs.filter(s => s !== primarySub);
     
     // Clean up previous secondary preview elements
@@ -698,7 +876,7 @@ function updatePreview(time) {
         el.className = 'preview-text-secondary';
         el.style.pointerEvents = 'auto'; // Interactive for selection
         el.style.cursor = 'pointer';
-        el.style.opacity = '0.7'; // Subtle visual distinction
+        el.style.opacity = jassubActive ? '0' : '0.7';
         applySubStyle(el, sub, time);
         
         // Make selectable and seamlessly draggable by clicking
@@ -740,7 +918,8 @@ function updatePreview(time) {
     const activeSub = primarySub;
     if (activeSub) {
         applySubStyle(previewText, activeSub, time);
-        previewText.style.opacity = '1';
+        // Only override opacity if JASSUB is NOT active
+        previewText.style.opacity = jassubActive ? '0' : '1';
         
         // Wrap box reset
         previewWrapBox.style.padding = '0';
@@ -918,6 +1097,11 @@ function updatePreview(time) {
                  assetStatusEl.style.opacity = '1';
             }
         }
+    }
+
+    if (jassubActive && jassubInstance && jassubInstance.renderer) {
+        // Force manual draw for WASM engine
+        jassubInstance.renderer._draw(time, true);
     }
 }
 
@@ -1374,6 +1558,7 @@ function renderSubtitleTrack() {
                 });
             }
             updatePreview(wavesurfer.getCurrentTime());
+            syncJassub();
         };
 
         const onMouseUp = () => {
@@ -1386,11 +1571,15 @@ function renderSubtitleTrack() {
                 // Re-render the track to handle potential new overlaps
                 renderSubtitleTrack();
                 renderSubtitleList();
+                syncJassub();
                 ipcRenderer.invoke('save-subtitles', subtitles);
             }
         };
 
-        block.addEventListener('mousedown', onMouseDown);
+        block.addEventListener('mousedown', (e) => {
+             onMouseDown(e);
+             syncJassub(); // Refresh on selection click
+        });
         
         subtitleTrack.appendChild(block);
     });
@@ -1578,6 +1767,7 @@ function renderSubtitleList() {
             if (newText !== sub.text) {
                 sub.text = newText;
                 renderSubtitleTrack(); // Sync timeline view
+                syncJassub();
                 ipcRenderer.invoke('save-subtitles', subtitles);
             }
         };
@@ -2578,17 +2768,16 @@ function generateAssContent() {
         const assSize = ((sub.fontSize || 50) * subScale).toFixed(2);
         const assScale = 100;
 
-        const start = formatAssTime(sub.start);
-        const end = formatAssTime(sub.end);
+        const start = formatAssTime(sub.start || 0);
+        const end = formatAssTime(sub.end || 0);
         
-        // Migration/Normalization check
         let posX = sub.x ?? 0.5;
         let posY = sub.y ?? 0.8;
         if (posX > 1.2) posX /= 100;
         if (posY > 1.2) posY /= 100;
 
-        const assX = (posX * playResX).toFixed(2);
-        const assY = (posY * playResY).toFixed(2);
+        const assX = parseFloat((posX * playResX).toFixed(2));
+        const assY = parseFloat((posY * playResY).toFixed(2));
 
         // Rich Text Handling
         if (sub.isRich) {
@@ -2619,152 +2808,98 @@ function generateAssContent() {
             shadowText = shadowText.replace(/<br\s*\/?>/gi, '\\N').replace(/<\/?[^>]+(>|$)/g, "");
         }
 
-        // Alignment Anchor (\an4=Left, \an5=Center, \an6=Right)
         const subAlign = sub.textAlign || 'center';
         let assAn = 5; 
         if (subAlign === 'left') assAn = 4;
         else if (subAlign === 'right') assAn = 6;
 
-        // Shadow Compensation for Libass parity (Aligning text center vs total box center)
         const shadowOX = sub.shadowX ?? 2;
         const shadowOY = sub.shadowY ?? 2;
         const sB = sub.shadowBlur ?? 4;
         
-        let compX = 0;
-        let compY = (shadowOY * subScale) / 2; // Vertical center compensation
-        
-        if (subAlign === 'center') {
-            compX = (shadowOX * subScale) / 2;
-        } else if (subAlign === 'right') {
-            compX = (shadowOX * subScale); // Aligning right edge includes shadow
-        }
-        
-        // Multi-layer Mode check: If we use a separate shadow layer, 
-        // the primary text is exported with \shad0, so its box DOES NOT drift.
-        const isShadowEnabled = sub.shadowEnabled ?? true;
-        const shadowVersion = isShadowEnabled ? (sub.shadowColor || "#000000cc") : null;
-        const isMultiLayer = !!shadowVersion;
+        const finalAssX = assX.toFixed(2);
+        const finalAssY = assY.toFixed(2);
 
-        const finalAssX = isMultiLayer ? parseFloat(assX) : (parseFloat(assX) + compX);
-        const finalAssY = isMultiLayer ? parseFloat(assY) : (parseFloat(assY) + compY);
-
-        const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
-        const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
-
-        // Base tags without position (we'll add \pos at the end)
-        let baseTags = `\\an${assAn}`;
-        if (sub.fontOverride) baseTags += `\\fn${getFontName(sub.fontOverride)}`;
-        baseTags += `\\fs${assSize}`;
-        baseTags += `\\fscx${assScale}\\fscy${assScale}`;
-        if (rotation) baseTags += `\\frz${rotation}`;
-
-        if (sub.color) {
-            const r = sub.color.substring(1, 3);
-            const g = sub.color.substring(3, 5);
-            const b = sub.color.substring(5, 7);
-            const a = sub.color.length === 9 ? sub.color.substring(7, 9) : 'ff';
-            const assA = (255 - parseInt(a, 16)).toString(16).padStart(2, '0').toUpperCase();
-            baseTags += `\\c&H${b}${g}${r}&\\1a&H${assA}&`;
-        }
-
-        if (isBgVisible) {
-            const r = sub.backgroundColor.substring(1, 3);
-            const g = sub.backgroundColor.substring(3, 5);
-            const b = sub.backgroundColor.substring(5, 7);
-            const a = sub.backgroundColor.length === 9 ? sub.backgroundColor.substring(7, 9) : 'ff';
-            const assA = (255 - parseInt(a, 16)).toString(16).padStart(2, '0').toUpperCase();
-            baseTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord${(4 * subScale).toFixed(1)}`;
-        }
-
-        // Shadow Logic — use per-axis offsets matching preview (sub.shadowX/Y)
-        const sC = sub.shadowColor || '#000000cc';
-
-        // Margin Logic (for Wrap Width) - No longer needs scale adjustment since fs handles it
+        // Wrap Logic
         const wrapPercent = sub.wrapWidth || 95;
-        const totalGapPixels = Math.round((playResX * (100 - wrapPercent)) / 100);
+        const totalGapPx = Math.round((playResX * (100 - wrapPercent)) / 100);
         let mL = 0, mR = 0;
-        
-        if (subAlign === 'center') {
-            mL = Math.round(totalGapPixels / 2);
-            mR = mL;
-        } else if (subAlign === 'left') {
-            mR = totalGapPixels;
-        } else if (subAlign === 'right') {
-            mL = totalGapPixels;
-        }
+        if (subAlign === 'center') { mL = Math.round(totalGapPx / 2); mR = mL; }
+        else if (subAlign === 'left') mR = totalGapPx;
+        else if (subAlign === 'right') mL = totalGapPx;
 
-        // Animation Logic
+        // Animations
         const effect = sub.entranceEffect || 'none';
         const dur = sub.animDuration || 300;
         let animTags = "";
-        let finalPosTag = `\\pos(${finalAssX.toFixed(2)},${finalAssY.toFixed(2)})`; // Calibrated
+        let finalPosTag = `\\pos(${finalAssX},${finalAssY})`;
 
         if (effect === 'pop') {
             animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
         } else if (effect === 'fade') {
             animTags = `\\alpha&HFF&\\t(0,${dur},1.0,\\alpha&H00&)`;
         } else if (effect === 'zoom-in') {
-            animTags = `\\fscx${Math.round(assScale * 0.5)}\\fscy${Math.round(assScale * 0.5)}\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
+            animTags = `\\fscx${Math.round(assScale*0.5)}\\fscy${Math.round(assScale*0.5)}\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
         } else if (effect.startsWith('slide-')) {
-            let startX = assX, startY = assY;
-            const offset = Math.round(playResY * 0.1); // 10% screen offset
-            if (effect === 'slide-up') startY += offset;
-            else if (effect === 'slide-down') startY -= offset;
-            else if (effect === 'slide-left') startX += offset;
-            else if (effect === 'slide-right') startX -= offset;
+            let startX = parseFloat(finalAssX), startY = parseFloat(finalAssY);
+            const off = Math.round(playResY * 0.1);
+            if (effect === 'slide-up') startY += off;
+            else if (effect === 'slide-down') startY -= off;
+            else if (effect === 'slide-left') startX += off;
+            else if (effect === 'slide-right') startX -= off;
+            finalPosTag = `\\move(${startX.toFixed(2)},${startY.toFixed(2)},${finalAssX},${finalAssY},0,${dur})`;
+        }
+
+        // Layer Rendering
+        const isShadowEnabled = sub.shadowEnabled ?? true;
+        const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
+        const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
+
+        // Dual Layer System for 1:1 Parity with CSS
+        // Layer 0: Shadow ghost (anchored at assX/Y but Offset by user values)
+        if (isShadowEnabled && !isBgVisible) {
+            const sHex = sub.shadowColor || '#000000cc';
+            const sr = sHex.substring(1,3), sg = sHex.substring(3,5), sb = sHex.substring(5,7), sa = sHex.substring(7,9);
+            const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
             
-            finalPosTag = `\\move(${startX},${startY},${assX},${assY},0,${dur})`;
-        }
-
-        if (sB > 0 || shadowOX !== 0 || shadowOY !== 0) {
-            if (!isBgVisible) {
-                // Double layer for shadow (Projection copy)
-                const hex8 = sC.length === 9 ? sC : (sC + 'ff');
-                const sr = hex8.substring(1, 3);
-                const sg = hex8.substring(3, 5);
-                const sb = hex8.substring(5, 7);
-                const sa = hex8.substring(7, 9);
-                const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
-
-                // Ghost Shadow offsets: incorporate subScale directly
-                const shX = (parseFloat(assX) + (shadowOX * subScale)).toFixed(2);
-                const shY = (parseFloat(assY) + (shadowOY * subScale)).toFixed(2);
-                
-                // For move, we need a separate move tag for the shadow.
-                let shadowPosTag = `\\pos(${shX},${shY})`;
-                if (effect.startsWith('slide-')) {
-                    const offset = Math.round(playResY * 0.1);
-                    let sStartX = shX, sStartY = shY;
-                    if (effect === 'slide-up') sStartY += offset;
-                    else if (effect === 'slide-down') sStartY -= offset;
-                    else if (effect === 'slide-left') sStartX += offset;
-                    else if (effect === 'slide-right') sStartX -= offset;
-                    shadowPosTag = `\\move(${sStartX},${sStartY},${shX},${shY},0,${dur})`;
-                }
-
-                const finalShadowBlur = sB * subScale;
-
-                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${finalShadowBlur.toFixed(1)}\\shad0${animTags}`;
-                ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
-                if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
-                if (rotation) ghostTags += `\\frz${rotation}`;
-
-                assContent += `Dialogue: ${(sub.track ?? 0) * 2},${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowText}\n`;
-                
-                // Primary layer
-                let primaryTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale.toFixed(0)}\\blur0\\shad0${animTags}`;
-                assContent += `Dialogue: ${(sub.track ?? 0) * 2 + 1},${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
-            } else {
-                // Background Box shadow via \shad 
-                const finalShadow = (shadowOX * subScale).toFixed(1);
-                const finalBlur = (sB * subScale).toFixed(1);
-                let finalTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale.toFixed(0)}\\blur${finalBlur}\\shad${finalShadow}${animTags}`;
-                assContent += `Dialogue: ${sub.track ?? 0},${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
+            const shX = (assX + (shadowOX * subScale)).toFixed(2);
+            const shY = (assY + (shadowOY * subScale)).toFixed(2);
+            let shadowPosTag = `\\pos(${shX},${shY})`;
+            if (effect.startsWith('slide-')) {
+                let ssX = parseFloat(shX), ssY = parseFloat(shY);
+                const off = Math.round(playResY * 0.1);
+                if (effect === 'slide-up') ssY += off; else if (effect === 'slide-down') ssY -= off;
+                else if (effect === 'slide-left') ssX += off; else if (effect === 'slide-right') ssX -= off;
+                shadowPosTag = `\\move(${ssX.toFixed(2)},${ssY.toFixed(2)},${shX},${shY},0,${dur})`;
             }
-        } else {
-            let finalTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\shad0${animTags}`;
-            assContent += `Dialogue: ${sub.track ?? 0},${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
+
+            let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${(sB * subScale).toFixed(1)}\\shad0${animTags}`;
+            ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
+            if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
+            if (rotation) ghostTags += `\\frz${rotation}`;
+            
+            assContent += `Dialogue: ${(sub.track || 0)*2},${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowText}\n`;
         }
+
+        // Layer 1: Primary Text (Always anchored at EXACT assX/Y, no shadow drift)
+        let primaryTags = `\\an${assAn}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur0\\shad0${animTags}`;
+        if (sub.fontOverride) primaryTags += `\\fn${getFontName(sub.fontOverride)}`;
+        if (rotation) primaryTags += `\\frz${rotation}`;
+
+        if (sub.color) {
+            const r = sub.color.substring(1,3), g = sub.color.substring(3,5), b = sub.color.substring(5,7), a = sub.color.substring(7,9);
+            const assA = (255 - parseInt(a || 'ff', 16)).toString(16).padStart(2, '0').toUpperCase();
+            primaryTags += `\\c&H${b}${g}${r}&\\1a&H${assA}&`;
+        }
+        
+        if (isBgVisible) {
+            const r = sub.backgroundColor.substring(1,3), g = sub.backgroundColor.substring(3,5), b = sub.backgroundColor.substring(5,7), a = sub.backgroundColor.substring(7,9);
+            const assA = (255 - parseInt(a || 'ff', 16)).toString(16).padStart(2, '0').toUpperCase();
+            primaryTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord${(4 * subScale).toFixed(1)}`;
+        }
+
+        const layerNum = (sub.track || 0)*2 + 1;
+        assContent += `Dialogue: ${layerNum},${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
     });
     
     return assContent;
@@ -2776,23 +2911,11 @@ exportAssBtn.addEventListener('click', async () => {
     if (resultPath) {
         const parts = resultPath.split('/');
         const filename = parts.pop();
-        const folder = parts.pop();
-        showToast(`ASS saved: <b>${filename}</b> in /${folder}/`);
-    } else {
-        showToast('ASS Export Failed', 'error');
+        alert(`ASS exported successfully to ${filename}`);
     }
 });
 
 exportVideoBtn.addEventListener('click', async () => {
-    if (!currentMediaPath) {
-        alert('Please load a media file first.');
-        return;
-    }
-    if (subtitles.length === 0) {
-        alert('Please map some subtitles first.');
-        return;
-    }
-
     const assContent = generateAssContent();
     
     exportVideoBtn.disabled = true;
@@ -3010,12 +3133,15 @@ colorPicker.on('color:change', (color) => {
     if (currentColorLayer === 'text') {
         subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.color = hex; });
         updatePreview(time);
+        syncJassub();
     } else if (currentColorLayer === 'bg') {
         subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.backgroundColor = hex; });
         updatePreview(time);
+        syncJassub();
     } else if (currentColorLayer === 'shadow') {
         subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.shadowColor = hex; });
         updatePreview(time);
+        syncJassub();
     } else if (currentColorLayer === 'highlight') {
         subtitles.forEach(s => { 
             if (targetSubIds.includes(s.id)) {
@@ -3026,14 +3152,11 @@ colorPicker.on('color:change', (color) => {
             }
         });
         updatePreview(time);
+        syncJassub();
     } else if (currentColorLayer === 'highlight-shadow') {
-        subtitles.forEach(s => { 
-            if (targetSubIds.includes(s.id)) {
-                s.highlightShadowColor = hex;
-                // Currently only output supports separate highlight shadows, but we store it here
-            }
-        });
+        subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.highlightShadowColor = hex; });
         updatePreview(time);
+        syncJassub();
     } else if (currentColorLayer === 'canvas') {
         globalCanvasColor = hex;
         videoContainer.style.backgroundColor = hex.substring(0, 7); // Ignore alpha for container preview
@@ -3073,6 +3196,7 @@ function renderRecentColors() {
                 else if (currentColorLayer === 'shadow') activeSub.shadowColor = hex;
                 
                 updatePreview(time);
+                syncJassub();
                 renderRecentColors();
                 ipcRenderer.invoke('save-subtitles', subtitles);
             }
@@ -3136,6 +3260,7 @@ function renderRecentColors() {
                 }
             });
             updatePreview(time);
+            syncJassub();
         }
     });
 
@@ -3169,6 +3294,7 @@ animEntranceChips.addEventListener('click', (e) => {
         animEntranceChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
         
         updatePreview(time);
+        syncJassub();
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
 });
@@ -3179,11 +3305,10 @@ subFontOverride.addEventListener('click', (e) => {
     if (!chip) return;
 
     const value = chip.dataset.value;
-    const time = wavesurfer.getCurrentTime();
     
     let targetSubIds = selectedSubtitleIds;
     if (targetSubIds.length === 0) {
-        const activeHead = getActivePrimarySub(time);
+        const activeHead = getActivePrimarySub(wavesurfer.getCurrentTime());
         if (activeHead) targetSubIds = [activeHead.id];
     }
 
@@ -3197,8 +3322,8 @@ subFontOverride.addEventListener('click', (e) => {
         // UI Sync: Highlight active chip
         subFontOverride.querySelectorAll('.font-chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
         
-        updatePreview(time);
-        ipcRenderer.invoke('save-subtitles', subtitles);
+        updatePreview(wavesurfer.getCurrentTime());
+        syncJassub();
     }
 });
 
@@ -3210,6 +3335,7 @@ resetRotationBtn.addEventListener('click', () => {
         subRotationInput.value = 0;
         subRotationSlider.value = 0;
         updatePreview(time);
+        syncJassub();
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
 });
@@ -3231,6 +3357,7 @@ resetScaleBtn.addEventListener('click', () => {
     subScaleSlider.value = 100;
     
     updatePreview(time);
+    syncJassub();
     ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
@@ -3254,6 +3381,7 @@ resetPosXBtn.addEventListener('click', () => {
     subPosXSlider.value = 50;
     
     updatePreview(time);
+    syncJassub();
     ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
@@ -3274,6 +3402,7 @@ resetPosYBtn.addEventListener('click', () => {
     subPosYSlider.value = 80;
     
     updatePreview(time);
+    syncJassub();
     ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
@@ -3407,6 +3536,7 @@ redoBtn.onclick = redoActions;
             });
             
             updatePreview(time);
+            syncJassub();
             ipcRenderer.invoke('save-subtitles', subtitles);
         };
     }
@@ -3453,6 +3583,7 @@ Object.keys(anchorPoints).forEach(id => {
             subPosYSlider.value = config.y;
             
             updatePreview(time);
+            syncJassub();
             ipcRenderer.invoke('save-subtitles', subtitles);
         };
     }
@@ -3509,6 +3640,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
     updateCanvasSize();
+    initJassub();
 });
 
 let cachedFonts = null;
