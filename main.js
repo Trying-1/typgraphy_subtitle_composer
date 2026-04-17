@@ -331,15 +331,15 @@ ipcMain.handle('export-video', async (event, assContent, mediaPath, targetW = 19
                     lastOutput = '[vbg]';
                 }
 
-                // Final Step: Subtitles
-                filterStr += `${lastOutput}subtitles='${filterPath}':fontsdir='${assetsDir}'[outv]`;
+                // Final Step: Subtitles - explicitly set original_size to avoid resolution drift
+                filterStr += `${lastOutput}subtitles='${filterPath}':fontsdir='${assetsDir}':original_size=${targetW}x${targetH}[outv]`;
 
                 args.push('-filter_complex', filterStr);
                 args.push('-map', '[outv]', '-map', '1:a');
                 args.push('-shortest', '-c:v', 'libx264', '-crf', '21', '-preset', 'fast', '-c:a', 'aac', '-b:a', '192k', outputVideoPath);
             } else {
                 // Video to Video: Scale and Crop to match social media aspect ratios
-                const filter = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},subtitles='${filterPath}':fontsdir='${assetsDir}'`;
+                const filter = `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},subtitles='${filterPath}':fontsdir='${assetsDir}':original_size=${targetW}x${targetH}`;
                 args = [
                     '-y',
                     '-i', mediaPath,

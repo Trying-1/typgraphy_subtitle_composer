@@ -4,6 +4,15 @@ const iro = require('@jaames/iro');
 
 let wavesurfer;
 let subtitles = [];
+
+function hasCollision(subId, track, start, end) {
+    return subtitles.some(s => 
+        s.id !== subId && 
+        (s.track ?? 0) === track && 
+        !(end <= s.start || start >= s.end)
+    );
+}
+let minTrackCount = 1;
 let markers = [];
 let currentStartTime = null;
 let isVideo = false;
@@ -14,9 +23,14 @@ let currentSubPath = '';
 let isDraggingText = false;
 let isScalingText = false;
 let isRotatingText = false;
+let viewportScale = 1.0; // Global scale for coordinate mapping
+let isPanningCanvas = false;
 let isResizingSidebar = false;
+let isResizingTimeline = false;
 let isSKeyPressed = false;
 let isRKeyPressed = false;
+let isXKeyPressed = false;
+let isYKeyPressed = false;
 let lastMouseY = 0;
 let lastMouseX = 0;
 let currentColorLayer = 'text'; // 'text', 'bg', 'shadow', or 'canvas'
@@ -24,7 +38,6 @@ let globalCanvasColor = '#000000';
 let canvasScale = 1.0;
 let canvasOffsetX = 0;
 let canvasOffsetY = 0;
-let isPanningCanvas = false;
 let isSpacePressed = false;
 let currentBgImagePath = null;
 let currentBgPosX = 50;
@@ -37,6 +50,11 @@ const MAX_HISTORY = 50;
 let selectedSubtitleIds = [];
 let selectedBackgroundId = null;
 let draggingAssetPath = null;
+let dragStartX = 0;
+let dragStartY = 0;
+let initialSubX = 50;
+let initialSubY = 50;
+let groupInitialStates = [];
 
 // DOM Elements
 const loadVideoBtn = document.getElementById('load-video-btn');
@@ -163,12 +181,17 @@ previewText.addEventListener('mousedown', (e) => {
         lastMouseX = e.clientX;
     } else {
         isDraggingText = true;
+        const time = wavesurfer.getCurrentTime();
+        const activeSub = getActivePrimarySub(time);
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        initialSubX = activeSub ? (activeSub.x !== undefined ? activeSub.x : 50) : 50;
+        initialSubY = activeSub ? (activeSub.y !== undefined ? activeSub.y : 90) : 90;
     }
     e.preventDefault();
 });
 
-let isResizingTimeline = false;
-
+// Sidebar Resizing logic
 sidebarResizer.addEventListener('mousedown', (e) => {
     isResizingSidebar = true;
     sidebarResizer.classList.add('active');
@@ -208,26 +231,26 @@ document.addEventListener('mousemove', (e) => {
     }
 
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
 
     // 2. Text Scaling (S + Drag)
     if (isScalingText && activeSub) {
-        const deltaY = lastMouseY - e.clientY; // Up = Bigger
+        const deltaY = (lastMouseY - e.clientY) / viewportScale; // Adjust for workspace zoom
         lastMouseY = e.clientY;
         
         const currentSize = activeSub.fontSize || 32;
-        const newSize = Math.max(10, Math.min(300, currentSize + deltaY));
+        const newSize = Math.max(10, Math.min(1000, currentSize + deltaY));
         
         activeSub.fontSize = newSize;
         subSizeInput.value = Math.round(newSize);
         subSizeSlider.value = Math.round(newSize);
-        updatePreview(time);
+        updatePreview(wavesurfer.getCurrentTime());
         return;
     }
 
     // 3. Text Rotation (R + Drag)
     if (isRotatingText && activeSub) {
-        const deltaX = e.clientX - lastMouseX; // Right = Clockwise
+        const deltaX = (e.clientX - lastMouseX) / viewportScale; // Adjust for workspace zoom
         lastMouseX = e.clientX;
         
         const currentRot = activeSub.rotation || 0;
@@ -247,8 +270,24 @@ document.addEventListener('mousemove', (e) => {
     // 4. Text Dragging
     if (isDraggingText) {
         const rect = videoContainer.getBoundingClientRect();
-        const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-        const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+        
+        let mouseDX = (e.clientX - dragStartX) / viewportScale;
+        let mouseDY = (e.clientY - dragStartY) / viewportScale;
+
+        // Axis Locking (X/Y keys)
+        if (isXKeyPressed) mouseDY = 0; // Lock to horizontal (X-axis)
+        if (isYKeyPressed) mouseDX = 0; // Lock to vertical (Y-axis)
+        
+        // Convert pixel delta to percentage delta
+        const percX = (mouseDX * viewportScale) / rect.width * 100;
+        const percY = (mouseDY * viewportScale) / rect.height * 100;
+
+        let x = initialSubX + percX;
+        let y = initialSubY + percY;
+
+        // Relax clamping
+        x = Math.max(-100, Math.min(200, x));
+        y = Math.max(-100, Math.min(200, y));
 
         previewText.style.left = `${x}%`;
         previewText.style.top = `${y}%`;
@@ -479,130 +518,211 @@ function updateTime() {
 }
 
 // Subtitle Logic
+/**
+ * Utility to find the "primary" active sub at a given time.
+ * Prioritizes subtitles currently in selectedSubtitleIds.
+ */
+function getActivePrimarySub(time) {
+    const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
+    if (allActiveSubs.length === 0) return null;
+    
+    // Priority 1: A sub that is currently selected
+    const selectedActive = allActiveSubs.find(s => selectedSubtitleIds.includes(s.id));
+    if (selectedActive) return selectedActive;
+    
+    // Priority 2: The chronologically first active sub (default fallback)
+    return allActiveSubs[0];
+}
+
 function updatePreview(time) {
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
-    if (activeSub) {
-        if (activeSub.isRich) {
-            previewText.innerHTML = activeSub.text;
+    // Multi-Track: Find ALL active subs at the current time
+    const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
+    
+    const primarySub = getActivePrimarySub(time);
+    // Secondary subs = all other active subs
+    const secondarySubs = allActiveSubs.filter(s => s !== primarySub);
+    
+    // Clean up previous secondary preview elements
+    const overlay = document.getElementById('subtitle-overlay');
+    overlay.querySelectorAll('.preview-text-secondary').forEach(el => el.remove());
+
+    // Helper: Apply visual styles to a text element for a given sub
+    const applySubStyle = (el, sub) => {
+        if (sub.isRich) {
+            el.innerHTML = sub.text;
         } else {
-            previewText.textContent = activeSub.text;
+            el.textContent = sub.text;
         }
-        previewText.style.display = 'inline-block';
+        el.style.display = 'inline-block';
+        el.style.color = sub.color || '#ffffff';
+        el.style.backgroundColor = sub.backgroundColor || 'transparent';
+        el.style.borderRadius = '4px';
         
-        // Apply Subtitle Properties
-        previewText.style.color = activeSub.color || '#ffffff';
-        previewText.style.backgroundColor = activeSub.backgroundColor || 'transparent';
-        previewText.style.borderRadius = '4px';
+        // Final font size is now 1:1 with the resolution (e.g. 50 in UI = 50px rendered)
+        // Viewport scale is handled by the container's CSS transform
+        const subScale = sub.scale !== undefined ? sub.scale : 1.0;
+        const finalFontSize = (sub.fontSize || 50) * subScale;
         
-        // Dynamic Font Scaling to match output resolution
-        const ratio =  aspectRatioSelector.value;
-        let playResY = 1080;
-        if (ratio === '9/16') { playResY = 1920; }
-        else if (ratio === '1/1') { playResY = 1080; }
-        else if (ratio === '4/5') { playResY = 1350; }
+        // CSS padding (4px * scale) matches ASS Outline (4 * scale) for OpaqueBox parity
+        const hasBg = sub.backgroundColor && sub.backgroundColor !== 'transparent';
+        const finalPadding = 4 * subScale;
+        el.style.padding = hasBg ? `${finalPadding}px` : '0';
         
-        const canvasH = videoContainer.offsetHeight;
-        const fontScale = canvasH / playResY;
-        const subScale = activeSub.scale !== undefined ? activeSub.scale : 1.0;
-        const finalFontSize = (activeSub.fontSize || 50) * fontScale * subScale;
+        el.style.fontSize = `${finalFontSize}px`;
+        el.style.lineHeight = '1.0';
+        el.style.verticalAlign = 'middle';
+        el.style.fontKerning = 'none'; // Disable browser-specific kerning
+        el.style.fontVariantLigatures = 'none'; // Disable ligatures for parity
+        el.style.textRendering = 'geometricPrecision'; // Use mathematical positioning
+        el.style.whiteSpace = 'pre'; // Avoid trailing space trimming differences
         
-        // Zero Automated Padding (Unless background is active)
-        previewText.style.padding = '0';
-        previewText.style.fontSize = `${finalFontSize}px`;
+        const wrapPercent = sub.wrapWidth || 100;
+        const textAlign = sub.textAlign || 'center';
         
-        // Wrap Width Logic (Stable Direct Constraint + Infinite Horizon)
-        const wrapPercent = activeSub.wrapWidth || 100;
-        const textAlign = activeSub.textAlign || 'center';
-        const canvasW = videoContainer.offsetWidth; // Use actual canvas width for pixel precision
-        const wrapPx = (canvasW * wrapPercent) / 100;
+        // Wrap width is relative to 1:1 resolution, not affected by subScale units
+        let playResX = 1920;
+        const ratio = aspectRatioSelector.value;
+        if (ratio === '9/16') { playResX = 1080; }
+        else if (ratio === '1/1') { playResX = 1080; }
+        else if (ratio === '4/5') { playResX = 1080; }
         
-        // Clear wrapper padding (no longer used for wrapping)
-        previewWrapBox.style.padding = '0';
+        const wrapPx = (playResX * wrapPercent) / 100;
         
-        // Apply pixel-precise constraint directly to text
-        previewText.style.maxWidth = `${wrapPx}px`;
-        previewText.style.width = 'fit-content'; // Shrink-to-fit content up to maxWidth
-        
-        // The "Infinite Horizon" Fix: 
-        // Force browser to ignore right-edge constraints for intrinsic sizing
-        previewText.style.marginRight = '-10000px'; 
-        
-        previewText.style.textAlign = textAlign;
+        el.style.maxWidth = `${wrapPx}px`;
+        el.style.width = 'fit-content';
+        el.style.marginRight = '-10000px';
+        el.style.textAlign = textAlign;
 
-        const scale = activeSub.scale !== undefined ? activeSub.scale : 1.0;
-        const rotation = activeSub.rotation || 0;
+        const rotation = sub.rotation || 0;
+        const posY = sub.y !== undefined ? sub.y : 90;
+        el.style.top = `${posY}%`;
+        el.style.left = `${sub.x !== undefined ? sub.x : 50}%`;
+        el.style.position = 'absolute';
+        el.style.display = 'inline-block';
+        
+        el.style.fontFamily = sub.fontOverride || projectDefaultFont;
+        
+        // Shadow: units are now pre-scaled to match direct Font Size scaling
+        const isShadowEnabled = sub.shadowEnabled ?? true;
+        const sx = (isShadowEnabled ? (sub.shadowX ?? 2) : 0) * subScale;
+        const sy = (isShadowEnabled ? (sub.shadowY ?? 2) : 0) * subScale;
+        const sB = (isShadowEnabled ? (sub.shadowBlur ?? 4) : 0) * subScale;
+        const sC = sub.shadowColor || '#000000cc';
+        
+        el.style.textShadow = isShadowEnabled ? `${sx}px ${sy}px ${sB}px ${sC}` : 'none';
+        
+        const subAlign = sub.textAlign || 'center';
+        el.style.textAlign = subAlign;
+        
+        // Calibration for Asymmetric Shadow and Blur Drift
+        // Libass includes both shadow and blur expansions in its bounding box \an logic.
+        let txOffset = 0;
+        let tyOffset = -sy / 2; // Vertical middle is shifted by half the shadow height
 
-        // Vertical Positioning
-        const posY = activeSub.y !== undefined ? activeSub.y : 90;
-        previewWrapBox.style.justifyContent = 'flex-start'; // We'll use top offset for better precision
-        previewText.style.top = `${posY}%`;
-        previewText.style.left = `${activeSub.x !== undefined ? activeSub.x : 50}%`;
-        previewText.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
-        previewText.style.position = 'absolute'; // Keep it absolute for precise X/Y drag behavior
-        
-        previewText.style.fontFamily = activeSub.fontOverride || projectDefaultFont;
-        
-        // Shadow Properties (Scaled for Preview)
-        const isShadowEnabled = activeSub.shadowEnabled ?? true;
-        const sx = isShadowEnabled ? (activeSub.shadowX ?? 2) : 0;
-        const sy = isShadowEnabled ? (activeSub.shadowY ?? 2) : 0;
-        const sB = isShadowEnabled ? (activeSub.shadowBlur ?? 4) : 0;
-        const sC = activeSub.shadowColor || '#000000cc';
-        
-        const finalShadowX = sx * fontScale * subScale;
-        const finalShadowY = sy * fontScale * subScale;
-        const finalShadowBlur = sB * fontScale * subScale;
-        
-        previewText.style.textShadow = isShadowEnabled ? `${finalShadowX}px ${finalShadowY}px ${finalShadowBlur}px ${sC}` : 'none';
-        
-        const subAlign = activeSub.textAlign || 'center';
-        previewText.style.textAlign = subAlign;
-        
-        let tx = '-50%';
-        if (subAlign === 'left') tx = '0%';
-        else if (subAlign === 'right') tx = '-100%';
+        let txBase = '-50%';
+        if (subAlign === 'left') {
+            txBase = '0%';
+            // Libass block edge is at X. If there's blur, the block extends left of the text.
+            // To keep the block edge at X, text must be shifted RIGHT by the blur amount.
+            txOffset = sB; 
+        } else if (subAlign === 'right') {
+            txBase = '-100%';
+            // Right edge is the shadow + blur edge. Text is shifted LEFT by (shadow + blur).
+            txOffset = -sx - sB;
+        } else {
+            // Center
+            // Blur is symmetric, so it doesn't shift the center point. Only shadow does.
+            txOffset = -sx / 2;
+        }
 
-        let ty = '-50%';
-        if (activeSub.x === undefined || activeSub.y === undefined) ty = '0';
+        const finalTx = `calc(${txBase} + ${txOffset.toFixed(2)}px)`;
+        const finalTy = `calc(-50% + ${tyOffset.toFixed(2)}px)`;
 
-        // Transform Origin Sync (Matches ASS Alignment Scaling)
         let originX = '50%';
         if (subAlign === 'left') originX = '0%';
         else if (subAlign === 'right') originX = '100%';
-        previewText.style.transformOrigin = `${originX} 50%`;
+        el.style.transformOrigin = `${originX} 50%`;
 
-        // Set CSS variables for animation parity
-        previewText.style.setProperty('--tx', tx);
-        previewText.style.setProperty('--ty', ty);
-        previewText.style.setProperty('--tr', `${rotation}deg`);
+        el.style.setProperty('--tx', finalTx);
+        el.style.setProperty('--ty', finalTy);
+        el.style.setProperty('--tr', `${rotation}deg`);
 
         // Animation logic
-        const entranceEffect = activeSub.entranceEffect || 'none';
-        const animDuration = activeSub.animDuration || 300;
-        const elapsed = (time - activeSub.start) * 1000; // ms
+        const entranceEffect = sub.entranceEffect || 'none';
+        const animDuration = sub.animDuration || 300;
+        const elapsed = (time - sub.start) * 1000;
 
-        // Reset animation state
-        previewText.style.animation = 'none';
-        previewText.offsetHeight; // force reflow
+        el.style.animation = 'none';
+        el.offsetHeight; // force reflow
 
         if (entranceEffect !== 'none' && elapsed >= 0 && elapsed <= animDuration + 100) {
-            previewText.style.animation = `anim-${entranceEffect} ${animDuration}ms ease-out forwards`;
+            el.style.animation = `anim-${entranceEffect} ${animDuration}ms ease-out forwards`;
         }
 
-        if (activeSub.x !== undefined && activeSub.y !== undefined) {
-            previewText.style.left = `${activeSub.x}%`;
-            previewText.style.top = `${activeSub.y}%`;
-            previewText.style.bottom = 'auto';
-            previewText.style.transform = `translate(${tx}, ${ty}) rotate(${rotation}deg)`;
+        if (sub.x !== undefined && sub.y !== undefined) {
+            el.style.left = `${sub.x}%`;
+            el.style.top = `${sub.y}%`;
+            el.style.bottom = 'auto';
+            // Unit-based scaling: sub.scale is already in fontSize/shadow, so we only rotate
+            el.style.transform = `translate(${finalTx}, ${finalTy}) rotate(${rotation}deg)`;
         } else {
-            previewText.style.left = '50%';
-            previewText.style.top = 'auto';
-            previewText.style.bottom = '10%';
-            previewText.style.transform = `translate(${tx}, 0) rotate(${rotation}deg)`;
+            el.style.left = '50%';
+            el.style.top = 'auto';
+            el.style.bottom = '10%';
+            el.style.transform = `translate(${finalTx}, 0) rotate(${rotation}deg)`;
         }
+    };
+
+    // Render secondary subs first (behind primary)
+    secondarySubs.forEach(sub => {
+        const el = document.createElement('div');
+        el.className = 'preview-text-secondary';
+        el.style.pointerEvents = 'auto'; // Interactive for selection
+        el.style.cursor = 'pointer';
+        el.style.opacity = '0.7'; // Subtle visual distinction
+        applySubStyle(el, sub);
+        
+        // Make selectable and seamlessly draggable by clicking
+        el.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return; // Only left click
+            e.stopPropagation();
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                if (selectedSubtitleIds.includes(sub.id)) {
+                    selectedSubtitleIds = selectedSubtitleIds.filter(id => id !== sub.id);
+                } else {
+                    selectedSubtitleIds.push(sub.id);
+                }
+            } else {
+                selectedSubtitleIds = [sub.id];
+            }
+            renderSubtitleTrack();
+            updatePreview(wavesurfer.getCurrentTime());
+
+            // Seamlessly transfer drag state so they can click-and-drag in one motion
+            isDraggingText = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            initialSubX = sub.x !== undefined ? sub.x : 50;
+            initialSubY = sub.y !== undefined ? sub.y : 90;
+        });
+
+        // Insert before preview-wrap-box so primary stays on top
+        overlay.insertBefore(el, overlay.firstChild);
+    });
+
+    // Render primary sub on the main preview-text element
+    const activeSub = primarySub;
+    if (activeSub) {
+        applySubStyle(previewText, activeSub);
+        previewText.style.opacity = '1';
+        
+        // Wrap box reset
+        previewWrapBox.style.padding = '0';
+        previewWrapBox.style.justifyContent = 'flex-start';
         
         // Update Alignment UI
         document.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+        const subAlign = activeSub.textAlign || 'center';
         const activeBtn = document.getElementById(`sub-align-${subAlign}`);
         if (activeBtn) activeBtn.classList.add('active');
         
@@ -731,6 +851,7 @@ function updatePreview(time) {
         if (isActive) block.classList.add('active');
         else block.classList.remove('active');
     });
+
 
     // 🚀 NEW: Library Highlighting sync
     if (assetStatusEl) {
@@ -921,7 +1042,7 @@ function renderSubtitleTrack() {
     
     // Clear selection when clicking on empty track space
     subtitleTrack.onmousedown = (e) => {
-        if (e.target === subtitleTrack) {
+        if (e.target === subtitleTrack || e.target.classList.contains('track-gutter-label')) {
             selectedSubtitleIds = [];
             renderSubtitleTrack();
             updatePreview(wavesurfer.getCurrentTime());
@@ -936,25 +1057,44 @@ function renderSubtitleTrack() {
         subtitleTrack.style.width = `${waveformWrapper.offsetWidth}px`;
     }
 
-    // Sort subtitles by start time to handle track allocation
-    const sortedSubs = [...subtitles].sort((a, b) => a.start - b.start);
-    const trackHeights = []; // Stores the 'end' time of the last block in each track row
+    // Multi-Track: Determine total track count from persistent sub.track property
+    const maxTrack = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.track ?? 0)) : 0;
+    const totalTracks = Math.max(minTrackCount, maxTrack + 1);
+    const rowHeight = 40;
 
-    sortedSubs.forEach((sub) => {
-        // Find the first track row where this sub doesn't overlap
-        let trackIndex = trackHeights.findIndex(lastEnd => sub.start >= lastEnd);
-        
-        if (trackIndex === -1) {
-            // No available row, add a new one
-            trackIndex = trackHeights.length;
-            trackHeights.push(sub.end);
-        } else {
-            // Found a row, update its last end time
-            trackHeights[trackIndex] = sub.end;
-        }
+    // Render track gutter labels
+    for (let t = 0; t < totalTracks; t++) {
+        const label = document.createElement('div');
+        label.className = 'track-gutter-label';
+        label.textContent = `T${t + 1}`;
+        label.style.top = `${t * rowHeight}px`;
+        label.style.height = `${rowHeight}px`;
+        // Click to select all subs in this track
+        label.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectedSubtitleIds = subtitles.filter(s => (s.track ?? 0) === t).map(s => s.id);
+            renderSubtitleTrack();
+            updatePreview(wavesurfer.getCurrentTime());
+        });
+        subtitleTrack.appendChild(label);
+    }
 
-        // Assign the calculated trackIndex to the sub object for later logic (like Select All in Channel)
-        sub.trackIndex = trackIndex;
+    // "+ Track" button
+    const addTrackBtn = document.createElement('div');
+    addTrackBtn.className = 'track-gutter-label add-track-btn';
+    addTrackBtn.textContent = '+';
+    addTrackBtn.title = 'Add Track';
+    addTrackBtn.style.top = `${totalTracks * rowHeight}px`;
+    addTrackBtn.style.height = `${rowHeight}px`;
+    addTrackBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        minTrackCount = totalTracks + 1;
+        renderSubtitleTrack();
+    });
+    subtitleTrack.appendChild(addTrackBtn);
+
+    subtitles.forEach((sub) => {
+        const trackIndex = sub.track ?? 0;
 
         // Get actual index in the original subtitles array for the order label
         const originalIndex = subtitles.findIndex(s => s.id === sub.id);
@@ -962,12 +1102,12 @@ function renderSubtitleTrack() {
         const block = document.createElement('div');
         block.className = 'track-block';
         if (selectedSubtitleIds.includes(sub.id)) block.classList.add('selected');
-        const activeSub = subtitles.find(s => wavesurfer.getCurrentTime() >= s.start && wavesurfer.getCurrentTime() <= s.end);
-        if (activeSub && activeSub.id === sub.id) block.classList.add('active');
+        const currentTime = wavesurfer.getCurrentTime();
+        if (currentTime >= sub.start && currentTime <= sub.end) block.classList.add('active');
         block.dataset.id = sub.id;
+        block.dataset.track = trackIndex;
         
-        // Position vertically based on track index
-        const rowHeight = 40; // Height of each track row in px
+        // Position vertically based on persistent track property
         block.style.top = `${rowHeight * trackIndex + 3}px`;
         
         const orderLabel = document.createElement('div');
@@ -986,7 +1126,7 @@ function renderSubtitleTrack() {
         durationSpan.textContent = `${dur}s`;
         block.appendChild(durationSpan);
         
-        block.title = `${originalIndex + 1}. ${sub.text} (${dur}s)`;
+        block.title = `T${trackIndex + 1} | ${originalIndex + 1}. ${sub.text} (${dur}s)`;
         
         const left = (sub.start / duration) * 100;
         const width = ((sub.end - sub.start) / duration) * 100;
@@ -1003,13 +1143,21 @@ function renderSubtitleTrack() {
         
         block.appendChild(leftHandle);
         block.appendChild(rightHandle);
+
+        // Context Menu for Track Assignment
+        block.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            showTrackContextMenu(e.clientX, e.clientY, sub, totalTracks);
+        });
         
         // Resize/Drag State
         let isResizing = false;
         let isDraggingBlock = false;
-        let startX, startLeft, startWidth, handleType;
+        let startX, startY, startLeft, startWidth, startTrack, handleType;
 
         const onMouseDown = (e) => {
+            if (e.button === 2) return; // Ignore right-click for drag
             const subId = sub.id;
 
             if (e.target.classList.contains('resize-handle')) {
@@ -1047,8 +1195,21 @@ function renderSubtitleTrack() {
             }
 
             startX = e.clientX;
+            startY = e.clientY;
             startLeft = parseFloat(block.style.left);
             startWidth = parseFloat(block.style.width);
+            startTrack = sub.track ?? 0;
+
+            // Multi-segment Initial State Capture
+            groupInitialStates = selectedSubtitleIds.map(id => {
+                const s = subtitles.find(item => item.id === id);
+                return {
+                    id: id,
+                    start: s.start,
+                    end: s.end,
+                    track: s.track ?? 0
+                };
+            });
             
             document.addEventListener('mousemove', onMouseMove);
             document.addEventListener('mouseup', onMouseUp);
@@ -1056,15 +1217,23 @@ function renderSubtitleTrack() {
             e.stopPropagation(); // Prevent deselection from container
         };
 
-        const onMouseMove = (e) => {
+            const onMouseMove = (e) => {
             if (!isResizing && !isDraggingBlock) return;
             
-            const dx = e.clientX - startX;
+            let dx = e.clientX - startX;
+            let dy = e.clientY - startY;
+
+            // Axis Locking (X/Y keys)
+            if (isDraggingBlock) {
+                if (isXKeyPressed) dy = 0; // Lock to horizontal (X-axis)
+                if (isYKeyPressed) dx = 0; // Lock to vertical (Y-axis)
+            }
+
             const containerWidth = subtitleTrack.offsetWidth;
             const dxPercent = (dx / containerWidth) * 100;
             
             // Snapping Parameters
-            const snapThresholdSeconds = 0.15; // Snap if within 0.15s
+            const snapThresholdSeconds = (10 / containerWidth) * duration; // Snap if within 10 pixels
             const snapTargets = [...markers];
             subtitles.forEach(s => {
                 if (s.id !== sub.id) {
@@ -1090,9 +1259,12 @@ function renderSubtitleTrack() {
                     const newWidth = startWidth - (newLeft - startLeft);
                     
                     if (newWidth > 0.1) {
-                        block.style.left = `${newLeft}%`;
-                        block.style.width = `${newWidth}%`;
-                        sub.start = newStartTime;
+                        // Check collision on current track for resize
+                        if (!hasCollision(sub.id, sub.track, newStartTime, sub.end)) {
+                            block.style.left = `${newLeft}%`;
+                            block.style.width = `${newWidth}%`;
+                            sub.start = newStartTime;
+                        }
                     }
                 } else {
                     const rawNewWidth = startWidth + dxPercent;
@@ -1101,29 +1273,58 @@ function renderSubtitleTrack() {
                     
                     const newWidth = (newEndTime / duration) * 100 - startLeft;
                     if (newWidth > 0.1) {
-                        block.style.width = `${newWidth}%`;
-                        sub.end = newEndTime;
+                        // Check collision on current track for resize
+                        if (!hasCollision(sub.id, sub.track, sub.start, newEndTime)) {
+                            block.style.width = `${newWidth}%`;
+                            sub.end = newEndTime;
+                        }
                     }
                 }
             } else if (isDraggingBlock) {
-                const rawNewLeft = startLeft + dxPercent;
-                const oldDuration = sub.end - sub.start;
-                let newStartTime = (rawNewLeft / 100) * duration;
-                
-                // Snap either start or end
-                const snappedStart = findSnapTime(newStartTime);
-                const snappedEnd = findSnapTime(newStartTime + oldDuration);
-                
-                if (snappedStart !== newStartTime) {
-                    newStartTime = snappedStart;
-                } else if (snappedEnd !== (newStartTime + oldDuration)) {
-                    newStartTime = snappedEnd - oldDuration;
-                }
+                const primaryInitial = groupInitialStates.find(s => s.id === sub.id);
+                if (!primaryInitial) return;
 
-                const newLeft = (newStartTime / duration) * 100;
-                block.style.left = `${newLeft}%`;
-                sub.start = newStartTime;
-                sub.end = sub.start + oldDuration;
+                const rawNewStart = (startX - dxPercent / 100 * duration); // Wrong math direction? 
+                // Let's use simpler delta.
+                const deltaTime = (dxPercent / 100) * duration;
+                const deltaTrack = Math.round(dy / rowHeight);
+
+                // Update ALL selected segments
+                groupInitialStates.forEach(state => {
+                    const groupSub = subtitles.find(s => s.id === state.id);
+                    if (!groupSub) return;
+
+                    const blockDur = state.end - state.start;
+                    let newS = state.start + deltaTime;
+                    
+                    // Simple snapping for primary sub only to avoid complex group snapping collisions
+                    if (groupSub.id === sub.id) {
+                        const snappedS = findSnapTime(newS);
+                        const snappedE = findSnapTime(newS + blockDur);
+                        if (snappedS !== newS) newS = snappedS;
+                        else if (snappedE !== (newS + blockDur)) newS = snappedE - blockDur;
+                    }
+
+                    if (newS < 0) newS = 0;
+                    if (newS + blockDur > duration) newS = duration - blockDur;
+
+                    let targetTrack = Math.max(0, state.track + deltaTrack);
+
+                    // Update sub object
+                    groupSub.start = newS;
+                    groupSub.end = newS + blockDur;
+                    groupSub.track = targetTrack;
+
+                    // Update DOM block for this sub
+                    const subBlock = subtitleTrack.querySelector(`.track-block[data-id="${groupSub.id}"]`);
+                    if (subBlock) {
+                        subBlock.style.left = `${(groupSub.start / duration) * 100}%`;
+                        subBlock.style.top = `${targetTrack * rowHeight + 3}px`;
+                        // Update duration text
+                        const durEl = subBlock.querySelector('.track-duration');
+                        if (durEl) durEl.textContent = `${(groupSub.end - groupSub.start).toFixed(2)}s`;
+                    }
+                });
             }
             updatePreview(wavesurfer.getCurrentTime());
         };
@@ -1147,9 +1348,90 @@ function renderSubtitleTrack() {
         subtitleTrack.appendChild(block);
     });
 
-    // Update container height based on number of tracks
-    const totalTracks = Math.max(1, trackHeights.length);
-    subtitleTrack.style.height = `${totalTracks * 40}px`;
+    // Update container height: tracks + add-track button row
+    subtitleTrack.style.height = `${(totalTracks + 1) * rowHeight}px`;
+}
+
+// Track Context Menu
+function showTrackContextMenu(x, y, sub, totalTracks) {
+    // Remove any existing context menu
+    const existingMenu = document.getElementById('track-context-menu');
+    if (existingMenu) existingMenu.remove();
+
+    const menu = document.createElement('div');
+    menu.id = 'track-context-menu';
+    menu.className = 'track-context-menu';
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+
+    // "Move to Track" submenu
+    for (let t = 0; t < Math.max(totalTracks, 1) + 1; t++) {
+        const item = document.createElement('div');
+        item.className = 'context-menu-item';
+        if ((sub.track ?? 0) === t) item.classList.add('active');
+        item.textContent = `Track ${t + 1}`;
+        item.addEventListener('click', () => {
+            // Apply to all selected subs if this sub is selected, else just this one
+            const targetSubs = selectedSubtitleIds.includes(sub.id)
+                ? subtitles.filter(s => selectedSubtitleIds.includes(s.id))
+                : [sub];
+            
+            targetSubs.forEach(s => {
+                let finalTrack = t;
+                while (hasCollision(s.id, finalTrack, s.start, s.end)) {
+                    finalTrack++;
+                }
+                s.track = finalTrack;
+            });
+            
+            menu.remove();
+            renderSubtitleTrack();
+            ipcRenderer.invoke('save-subtitles', subtitles);
+            showToast(`Moved to Track ${t + 1}${targetSubs[0].track !== t ? ' (Offset to avoid collision)' : ''}`);
+        });
+        menu.appendChild(item);
+    }
+
+    // Reset Timing / Track option
+    const resetItem = document.createElement('div');
+    resetItem.className = 'context-menu-item';
+    resetItem.style.borderTop = '1px dashed rgba(255, 255, 255, 0.2)';
+    resetItem.style.marginTop = '4px';
+    resetItem.textContent = 'Reset Original Timing';
+    resetItem.addEventListener('click', () => {
+        const targetSubs = selectedSubtitleIds.includes(sub.id)
+            ? subtitles.filter(s => selectedSubtitleIds.includes(s.id))
+            : [sub];
+        
+        targetSubs.forEach(s => {
+            if (s.originalStart !== undefined) s.start = s.originalStart;
+            if (s.originalEnd !== undefined) s.end = s.originalEnd;
+            if (s.originalTrack !== undefined) {
+                let finalTrack = s.originalTrack;
+                while (hasCollision(s.id, finalTrack, s.start, s.end)) {
+                    finalTrack++;
+                }
+                s.track = finalTrack;
+            }
+        });
+        
+        menu.remove();
+        renderSubtitleTrack();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+        showToast(`Reset ${targetSubs.length} segment(s) to original timing`);
+    });
+    menu.appendChild(resetItem);
+
+    document.body.appendChild(menu);
+
+    // Close on outside click
+    const closeMenu = (e) => {
+        if (!menu.contains(e.target)) {
+            menu.remove();
+            document.removeEventListener('mousedown', closeMenu);
+        }
+    };
+    setTimeout(() => document.addEventListener('mousedown', closeMenu), 10);
 }
 
 // Background Management
@@ -1562,7 +1844,13 @@ async function importSubtitleFile() {
     }
 
     if (newSubtitles.length > 0) {
-        subtitles = [...subtitles, ...newSubtitles];
+        subtitles = [...subtitles, ...newSubtitles.map(s => ({ 
+            ...s, 
+            track: s.track ?? 0,
+            originalStart: s.originalStart !== undefined ? s.originalStart : s.start,
+            originalEnd: s.originalEnd !== undefined ? s.originalEnd : s.end,
+            originalTrack: s.originalTrack !== undefined ? s.originalTrack : (s.track ?? 0)
+        }))];
         subtitles.sort((a, b) => a.start - b.start);
         currentSubPath = filePath;
         renderSubtitleList();
@@ -1801,7 +2089,7 @@ loadBgImageBtn.addEventListener('click', async () => {
             
             // Hide props panel if no active sub
             const time = wavesurfer.getCurrentTime();
-            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            const activeSub = getActivePrimarySub(time);
             if (!activeSub) subPropsPanel.classList.remove('visible');
         }
     });
@@ -1882,16 +2170,24 @@ function updateCanvasSize() {
     const parent = videoContainer.parentElement;
     if (!parent) return;
     
-    const maxW = parent.clientWidth - 60; 
-    const maxH = parent.clientHeight - 60;
+    // Calculate scale to fit parent viewport
+    const maxW = parent.clientWidth - 40; 
+    const maxH = parent.clientHeight - 40;
     
-    let scale = Math.min(maxW / targetW, maxH / targetH);
+    viewportScale = Math.min(maxW / targetW, maxH / targetH);
     
-    const finalW = Math.round(targetW * scale);
-    const finalH = Math.round(targetH * scale);
+    // Set internal resolution to 1:1 with target
+    // We use actual pixels internally, and scale the entire container visually
+    videoContainer.style.width = `${targetW}px`;
+    videoContainer.style.height = `${targetH}px`;
+    videoContainer.style.boxSizing = 'content-box'; // Crucial for pixel-perfect percentages
+    videoContainer.style.border = 'none'; // Ensure no border offsets coordinates
     
-    videoContainer.style.width = `${finalW}px`;
-    videoContainer.style.height = `${finalH}px`;
+    // Use scaling AND centering
+    videoContainer.style.position = 'absolute';
+    videoContainer.style.left = '50%';
+    videoContainer.style.top = '50%';
+    videoContainer.style.transform = `translate(-50%, -50%) scale(${viewportScale})`;
 }
 
 window.addEventListener('resize', updateCanvasSize);
@@ -1911,6 +2207,17 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
         const section = btn.closest('.sidebar-tabs');
         section.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
         section.querySelector(`#${target}`).classList.add('active');
+    });
+});
+
+// Design Subtab Switching (Transform / Color / Font)
+document.querySelectorAll('.design-subtab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const target = btn.dataset.designTab;
+        document.querySelectorAll('.design-subtab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.design-subtab-panel').forEach(p => p.classList.remove('active'));
+        document.getElementById(target).classList.add('active');
     });
 });
 
@@ -1991,22 +2298,27 @@ window.addEventListener('keydown', (e) => {
         redoActions();
         return;
     }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') {
+        // Ctrl+Shift+A = Select ALL segments across ALL tracks
+        e.preventDefault();
+        selectedSubtitleIds = subtitles.map(s => s.id);
+        renderSubtitleTrack();
+        renderSubtitleList();
+        updatePreview(wavesurfer.getCurrentTime());
+        return;
+    }
     if (e.ctrlKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const time = wavesurfer.getCurrentTime();
         
         // Find focused sub (either selected or under playhead)
-        let focusSub = null;
-        if (selectedSubtitleIds.length > 0) {
-            focusSub = subtitles.find(s => s.id === selectedSubtitleIds[0]);
-        } else {
-            focusSub = subtitles.find(s => time >= s.start && time <= s.end);
-        }
+        const focusSub = getActivePrimarySub(time);
 
-        if (focusSub && focusSub.trackIndex !== undefined) {
-            // Select all in same visual channel
+        if (focusSub) {
+            // Select all in same track channel
+            const focusTrack = focusSub.track ?? 0;
             selectedSubtitleIds = subtitles
-                .filter(s => s.trackIndex === focusSub.trackIndex)
+                .filter(s => (s.track ?? 0) === focusTrack)
                 .map(s => s.id);
         } else {
             // If no clear target, select everything as a fallback
@@ -2016,6 +2328,25 @@ window.addEventListener('keydown', (e) => {
         renderSubtitleTrack();
         renderSubtitleList();
         updatePreview(time);
+        return;
+    }
+
+    // Alt+1/2/3... = Move selected segments to Track 1/2/3...
+    if (e.altKey && e.key >= '1' && e.key <= '9') {
+        e.preventDefault();
+        const targetTrack = parseInt(e.key) - 1; // Alt+1 = Track 0
+        if (selectedSubtitleIds.length > 0) {
+            subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(s => {
+                let finalTrack = targetTrack;
+                while (hasCollision(s.id, finalTrack, s.start, s.end)) {
+                    finalTrack++;
+                }
+                s.track = finalTrack;
+            });
+            renderSubtitleTrack();
+            ipcRenderer.invoke('save-subtitles', subtitles);
+            showToast(`Moved to Track ${targetTrack + 1}`);
+        }
         return;
     }
 
@@ -2053,6 +2384,8 @@ window.addEventListener('keydown', (e) => {
     if (e.key === ' ') isSpacePressed = true;
     if (e.key.toLowerCase() === 's') isSKeyPressed = true;
     if (e.key.toLowerCase() === 'r') isRKeyPressed = true;
+    if (e.key.toLowerCase() === 'x') isXKeyPressed = true;
+    if (e.key.toLowerCase() === 'y') isYKeyPressed = true;
 
     if (e.altKey && e.key.toLowerCase() === 's') {
         // Start mark with Alt+S
@@ -2067,7 +2400,22 @@ window.addEventListener('keydown', (e) => {
         // End mark with Alt+E
         if (currentStartTime !== null) {
             const end = wavesurfer.getCurrentTime();
-            subtitles.push({ id: Date.now(), start: currentStartTime, end: end, text: 'New Segment', x: 50, y: 50 });
+            let finalTrack = 0;
+            while (hasCollision(null, finalTrack, currentStartTime, end)) {
+                finalTrack++;
+            }
+            subtitles.push({ 
+                id: Date.now(), 
+                start: currentStartTime, 
+                end: end, 
+                text: 'New Segment', 
+                x: 50, 
+                y: 50, 
+                track: finalTrack,
+                originalStart: currentStartTime,
+                originalEnd: end,
+                originalTrack: finalTrack
+            });
             currentStartTime = null;
             renderSubtitleTrack();
             renderSubtitleList();
@@ -2108,6 +2456,8 @@ window.addEventListener('keyup', (e) => {
     if (e.key === ' ') isSpacePressed = false;
     if (e.key.toLowerCase() === 's') isSKeyPressed = false;
     if (e.key.toLowerCase() === 'r') isRKeyPressed = false;
+    if (e.key.toLowerCase() === 'x') isXKeyPressed = false;
+    if (e.key.toLowerCase() === 'y') isYKeyPressed = false;
 });
 
 // Export Logic
@@ -2156,12 +2506,13 @@ function generateAssContent() {
     assContent += 'ScriptType: v4.00+\n';
     assContent += 'WrapStyle: 1\n';
     assContent += `PlayResX: ${playResX}\n`;
-    assContent += `PlayResY: ${playResY}\n\n`;
+    assContent += `PlayResY: ${playResY}\n`;
+    assContent += `ScaledBorderAndShadow: yes\n\n`;
     
     assContent += '[V4+ Styles]\n';
     assContent += 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n';
-    assContent += `Style: Default,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,5,10,10,10,1\n`;
-    assContent += `Style: OpaqueBox,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,4,0,5,10,10,10,1\n\n`;
+    assContent += `Style: Default,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,5,0,0,0,1\n`;
+    assContent += `Style: OpaqueBox,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,4,0,5,0,0,0,1\n\n`;
     
     assContent += '[Events]\n';
     assContent += 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
@@ -2205,11 +2556,11 @@ function generateAssContent() {
         const start = formatAssTime(sub.start);
         const end = formatAssTime(sub.end);
         
-        // Finalized coordinates (Fallback to 50/90 for imports)
+        // Finalized coordinates (Floating point for sub-pixel accuracy)
         const posX = sub.x !== undefined ? sub.x : 50;
         const posY = sub.y !== undefined ? sub.y : 50;
-        const assX = Math.round((posX / 100) * playResX);
-        const assY = Math.round((posY / 100) * playResY);
+        const assX = ((posX / 100) * playResX).toFixed(2);
+        const assY = ((posY / 100) * playResY).toFixed(2);
 
         // Alignment Anchor (\an4=Left, \an5=Center, \an6=Right)
         const subAlign = sub.textAlign || 'center';
@@ -2217,9 +2568,10 @@ function generateAssContent() {
         if (subAlign === 'left') assAn = 4;
         else if (subAlign === 'right') assAn = 6;
 
-        const assSize = Math.round(sub.fontSize || 50);
         const rotation = sub.rotation || 0;
-        const assScale = Math.round((sub.scale || 1.0) * 100);
+        const subScale = sub.scale || 1.0;
+        const assSize = ((sub.fontSize || 50) * subScale).toFixed(2);
+        const assScale = 100; // Unity scale for layout engines, scaling is baked into assSize
         const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
         const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
 
@@ -2245,18 +2597,16 @@ function generateAssContent() {
             const b = sub.backgroundColor.substring(5, 7);
             const a = sub.backgroundColor.length === 9 ? sub.backgroundColor.substring(7, 9) : 'ff';
             const assA = (255 - parseInt(a, 16)).toString(16).padStart(2, '0').toUpperCase();
-            baseTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord4`;
+            baseTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord${(4 * subScale).toFixed(1)}`;
         }
 
-        // Shadow Logic
-        const sO = sub.shadowOffset ?? 2;
+        // Shadow Logic — use per-axis offsets matching preview (sub.shadowX/Y)
+        const shadowOX = sub.shadowX ?? 2;
+        const shadowOY = sub.shadowY ?? 2;
         const sB = sub.shadowBlur ?? 4;
         const sC = sub.shadowColor || '#000000cc';
 
-        // Blur Multiplier: Standardizing to 1.0 for Gaussian/Box parity
-        const assBlur = (sB * 1.0).toFixed(1);
-
-        // Margin Logic (for Wrap Width)
+        // Margin Logic (for Wrap Width) - No longer needs scale adjustment since fs handles it
         const wrapPercent = sub.wrapWidth || 95;
         const totalGapPixels = Math.round((playResX * (100 - wrapPercent)) / 100);
         let mL = 0, mR = 0;
@@ -2293,7 +2643,7 @@ function generateAssContent() {
             finalPosTag = `\\move(${startX},${startY},${assX},${assY},0,${dur})`;
         }
 
-        if (sB > 0 || sO > 0) {
+        if (sB > 0 || shadowOX !== 0 || shadowOY !== 0) {
             if (!isBgVisible) {
                 // Double layer for shadow (Projection copy)
                 const hex8 = sC.length === 9 ? sC : (sC + 'ff');
@@ -2303,10 +2653,9 @@ function generateAssContent() {
                 const sa = hex8.substring(7, 9);
                 const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
 
-                // Ghost Shadow offsets must be scale-aware for parity
-                const currentScale = sub.scale || 1.0;
-                const shX = Math.round(assX + (sO * currentScale));
-                const shY = Math.round(assY + (sO * currentScale));
+                // Ghost Shadow offsets: incorporate subScale directly
+                const shX = (parseFloat(assX) + (shadowOX * subScale)).toFixed(2);
+                const shY = (parseFloat(assY) + (shadowOY * subScale)).toFixed(2);
                 
                 // For move, we need a separate move tag for the shadow.
                 let shadowPosTag = `\\pos(${shX},${shY})`;
@@ -2320,25 +2669,28 @@ function generateAssContent() {
                     shadowPosTag = `\\move(${sStartX},${sStartY},${shX},${shY},0,${dur})`;
                 }
 
-                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${assBlur}\\shad0${animTags}`;
+                const finalShadowBlur = sB * subScale;
+
+                let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${finalShadowBlur.toFixed(1)}\\shad0${animTags}`;
                 ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
                 if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
                 if (rotation) ghostTags += `\\frz${rotation}`;
 
-                assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowVersion}\n`;
+                assContent += `Dialogue: ${(sub.track ?? 0) * 2},${start},${end},${styleName},,${mL},${mR},0,,{${ghostTags}}${shadowVersion}\n`;
                 
                 // Primary layer
-                let primaryTags = `${baseTags}${finalPosTag}\\blur0\\shad0${animTags}`;
-                assContent += `Dialogue: 1,${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
+                let primaryTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale.toFixed(0)}\\blur0\\shad0${animTags}`;
+                assContent += `Dialogue: ${(sub.track ?? 0) * 2 + 1},${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
             } else {
                 // Background Box shadow via \shad 
-                let finalTags = `${baseTags}${finalPosTag}\\blur${assBlur}\\shad${sO}${animTags}`;
-                assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
+                const finalShadow = (shadowOX * subScale).toFixed(1);
+                const finalBlur = (sB * subScale).toFixed(1);
+                let finalTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale.toFixed(0)}\\blur${finalBlur}\\shad${finalShadow}${animTags}`;
+                assContent += `Dialogue: ${sub.track ?? 0},${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
             }
         } else {
-            // Simple single layer
-            let finalTags = `${baseTags}${finalPosTag}\\shad0${animTags}`;
-            assContent += `Dialogue: 0,${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
+            let finalTags = `${baseTags}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\shad0${animTags}`;
+            assContent += `Dialogue: ${sub.track ?? 0},${start},${end},${styleName},,${mL},${mR},0,,{${finalTags}}${text}\n`;
         }
     });
     
@@ -2539,7 +2891,7 @@ function updateLayerButtons() {
 
 function syncPickerToActiveLayer() {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     
     if (currentColorLayer === 'canvas') {
         colorPicker.color.hex8String = globalCanvasColor;
@@ -2578,7 +2930,7 @@ colorPicker.on('color:change', (color) => {
     const hex = color.hex8String;
     let targetSubIds = selectedSubtitleIds;
     if (targetSubIds.length === 0) {
-        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        const activeHead = getActivePrimarySub(time);
         if (activeHead) targetSubIds = [activeHead.id];
     }
 
@@ -2631,7 +2983,7 @@ colorPicker.on('input:end', (color) => {
 function renderRecentColors() {
     colorPalette.innerHTML = '';
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     const activeColor = activeSub ? (activeSub.color || '#ffffffff') : '';
 
     recentColors.forEach(hex => {
@@ -2689,7 +3041,7 @@ function renderRecentColors() {
         
         let targetSubIds = selectedSubtitleIds;
         if (targetSubIds.length === 0) {
-            const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+            const activeHead = getActivePrimarySub(time);
             if (activeHead) targetSubIds = [activeHead.id];
         }
 
@@ -2729,7 +3081,7 @@ animEntranceChips.addEventListener('click', (e) => {
     
     let targetSubIds = selectedSubtitleIds;
     if (targetSubIds.length === 0) {
-        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        const activeHead = getActivePrimarySub(time);
         if (activeHead) targetSubIds = [activeHead.id];
     }
 
@@ -2758,7 +3110,7 @@ subFontOverride.addEventListener('click', (e) => {
     
     let targetSubIds = selectedSubtitleIds;
     if (targetSubIds.length === 0) {
-        const activeHead = subtitles.find(s => time >= s.start && time <= s.end);
+        const activeHead = getActivePrimarySub(time);
         if (activeHead) targetSubIds = [activeHead.id];
     }
 
@@ -2779,7 +3131,7 @@ subFontOverride.addEventListener('click', (e) => {
 
 resetRotationBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     if (activeSub) {
         activeSub.rotation = 0;
         subRotationInput.value = 0;
@@ -2791,7 +3143,7 @@ resetRotationBtn.addEventListener('click', () => {
 
 resetScaleBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
     if (targetIds.length === 0) return;
 
@@ -2811,7 +3163,7 @@ resetScaleBtn.addEventListener('click', () => {
 
 resetPosXBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
     if (targetIds.length === 0) return;
 
@@ -2831,7 +3183,7 @@ resetPosXBtn.addEventListener('click', () => {
 
 resetPosYBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+    const activeSub = getActivePrimarySub(time);
     const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
     if (targetIds.length === 0) return;
 
@@ -2965,7 +3317,7 @@ redoBtn.onclick = redoActions;
     if (btn) {
         btn.onclick = () => {
             const time = wavesurfer.getCurrentTime();
-            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            const activeSub = getActivePrimarySub(time);
             
             // Batch Selection Check
             const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
@@ -3002,7 +3354,7 @@ Object.keys(anchorPoints).forEach(id => {
     if (btn) {
         btn.onclick = () => {
             const time = wavesurfer.getCurrentTime();
-            const activeSub = subtitles.find(s => time >= s.start && time <= s.end);
+            const activeSub = getActivePrimarySub(time);
             
             const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
             if (targetIds.length === 0) return;
@@ -3045,7 +3397,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Font selector removed
         }
         if (config.subtitles) {
-            subtitles = config.subtitles;
+            subtitles = config.subtitles.map(s => ({ 
+                ...s, 
+                track: s.track ?? 0,
+                originalStart: s.originalStart !== undefined ? s.originalStart : s.start,
+                originalEnd: s.originalEnd !== undefined ? s.originalEnd : s.end,
+                originalTrack: s.originalTrack !== undefined ? s.originalTrack : (s.track ?? 0)
+            }));
             renderSubtitleList();
             renderSubtitleTrack();
         }

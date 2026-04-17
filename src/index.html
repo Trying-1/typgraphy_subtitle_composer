@@ -33,134 +33,138 @@
                 <!-- Tab 2: Design (Active Subtitle Styling) -->
                 <div id="design-tab" class="tab-panel active">
                     <div id="sub-props-panel" class="typography-controls-sidebar">
-                        <div class="section-actions-row">
-                            <span class="help-text-small">Active Subtitle Styling</span>
+                        <!-- Design Subtab Navigation -->
+                        <div class="design-subtab-header">
+                            <button class="design-subtab-btn active" data-design-tab="design-transform">Transform</button>
+                            <button class="design-subtab-btn" data-design-tab="design-color">Color</button>
+                            <button class="design-subtab-btn" data-design-tab="design-font">Font</button>
                         </div>
-                        
-                        <div class="control-group position-group">
-                            <label>Pos X: </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-pos-x-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
-                                <input type="number" id="sub-pos-x" value="50" min="0" max="100" step="0.1" title="X Position (%)">
-                                <button id="reset-pos-x-btn" class="btn small" title="Reset X to 50%">↺</button>
+
+                        <!-- Subtab 1: Transform -->
+                        <div id="design-transform" class="design-subtab-panel active">
+                            <div class="control-group position-group">
+                                <label>Pos X: </label>
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-pos-x-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                    <input type="number" id="sub-pos-x" value="50" min="0" max="100" step="0.1" title="X Position (%)">
+                                    <button id="reset-pos-x-btn" class="btn small" title="Reset X to 50%">↺</button>
+                                </div>
                             </div>
-                        </div>
-                        <div class="control-group position-group">
-                            <label>Pos Y: </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-pos-y-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
-                                <input type="number" id="sub-pos-y" value="50" min="0" max="100" step="0.1" title="Y Position (%)">
-                                <button id="reset-pos-y-btn" class="btn small" title="Reset Y to 50%">↺</button>
+                            <div class="control-group position-group">
+                                <label>Pos Y: </label>
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-pos-y-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                    <input type="number" id="sub-pos-y" value="50" min="0" max="100" step="0.1" title="Y Position (%)">
+                                    <button id="reset-pos-y-btn" class="btn small" title="Reset Y to 50%">↺</button>
+                                </div>
+                            </div>
+                            <div class="control-group scale-group">
+                                <label>Scale (%): </label>
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-scale-slider" min="10" max="500" value="100" class="size-slider">
+                                    <input type="number" id="sub-scale-input" value="100" min="10" max="500" title="Visual Scale (%)">
+                                    <button id="reset-scale-btn" class="btn small" title="Reset Scale to 100%">↺</button>
+                                </div>
+                            </div>
+                            <div class="control-group rotation-group">
+                                <label>Rotation: </label>
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
+                                    <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
+                                    <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
+                                </div>
+                            </div>
+                            <div class="control-group">
+                                <label>Anchor: </label>
+                                <div class="alignment-grid">
+                                    <button id="pos-tl" class="grid-point" title="Top Left"></button>
+                                    <button id="pos-tc" class="grid-point" title="Top Center"></button>
+                                    <button id="pos-tr" class="grid-point" title="Top Right"></button>
+                                    <button id="pos-ml" class="grid-point" title="Middle Left"></button>
+                                    <button id="pos-mc" class="grid-point" title="Middle Center"></button>
+                                    <button id="pos-mr" class="grid-point" title="Middle Right"></button>
+                                    <button id="pos-bl" class="grid-point" title="Bottom Left"></button>
+                                    <button id="pos-bc" class="grid-point" title="Bottom Center"></button>
+                                    <button id="pos-br" class="grid-point" title="Bottom Right"></button>
+                                </div>
                             </div>
                         </div>
 
-                        <div class="control-group scale-group">
-                            <label>Scale (%): </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-scale-slider" min="10" max="500" value="100" class="size-slider">
-                                <input type="number" id="sub-scale-input" value="100" min="10" max="500" title="Visual Scale (%)">
-                                <button id="reset-scale-btn" class="btn small" title="Reset Scale to 100%">↺</button>
+                        <!-- Subtab 2: Color -->
+                        <div id="design-color" class="design-subtab-panel">
+                            <div class="control-group picker-group">
+                                <div class="section-actions-row compact-tabs">
+                                    <button class="mini-tab-btn active" id="layer-primary">Text</button>
+                                    <button class="mini-tab-btn" id="layer-outline">BG</button>
+                                    <button class="mini-tab-btn" id="layer-shadow">Shadow</button>
+                                    <button class="mini-tab-btn" id="layer-highlight">HL</button>
+                                    <button class="mini-tab-btn" id="layer-highlight-shadow">HL Shd</button>
+                                    <button class="mini-tab-btn" id="layer-canvas">Canvas</button>
+                                </div>
+                                <div class="color-picker-wrapper">
+                                    <div id="color-picker-container"></div>
+                                </div>
+                                <div class="recent-colors">
+                                    <div style="font-size: 10px; color:#888; margin-bottom:3px;">Recent:</div>
+                                    <div id="color-palette" class="color-palette"></div>
+                                </div>
                             </div>
-                        </div>
-                        
-                        <div class="control-group rotation-group">
-                            <label>Rotation: </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
-                                <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
-                                <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
+                            <div class="control-group">
+                                <div class="section-header-row">
+                                    <label>Shadow: </label>
+                                    <div class="premium-switch">
+                                        <input type="checkbox" id="sub-shadow-enabled" checked>
+                                        <label for="sub-shadow-enabled"></label>
+                                    </div>
+                                </div>
+                                <div class="size-controls-stack">
+                                    <div class="size-inputs-row">
+                                        <span class="help-text-mini">X:</span>
+                                        <input type="range" id="sub-shadow-x" min="-100" max="100" value="2" class="size-slider">
+                                        <input type="number" id="sub-shadow-x-input" value="2" min="-100" max="100">
+                                    </div>
+                                    <div class="size-inputs-row">
+                                        <span class="help-text-mini">Y:</span>
+                                        <input type="range" id="sub-shadow-y" min="-100" max="100" value="2" class="size-slider">
+                                        <input type="number" id="sub-shadow-y-input" value="2" min="-100" max="100">
+                                    </div>
+                                    <div class="size-inputs-row">
+                                        <span class="help-text-mini">Blur:</span>
+                                        <input type="range" id="sub-shadow-blur" min="0" max="50" value="4" class="size-slider">
+                                        <input type="number" id="sub-shadow-blur-input" value="4" min="0" max="50">
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
-                        <div class="control-group">
-                            <label>Anchor Point: </label>
-                            <div class="alignment-grid">
-                                <button id="pos-tl" class="grid-point" title="Top Left"></button>
-                                <button id="pos-tc" class="grid-point" title="Top Center"></button>
-                                <button id="pos-tr" class="grid-point" title="Top Right"></button>
-                                <button id="pos-ml" class="grid-point" title="Middle Left"></button>
-                                <button id="pos-mc" class="grid-point" title="Middle Center"></button>
-                                <button id="pos-mr" class="grid-point" title="Middle Right"></button>
-                                <button id="pos-bl" class="grid-point" title="Bottom Left"></button>
-                                <button id="pos-bc" class="grid-point" title="Bottom Center"></button>
-                                <button id="pos-br" class="grid-point" title="Bottom Right"></button>
-                            </div>
-                        </div>
-
-                        <div class="control-group picker-group">
-                            <div class="section-actions-row compact-tabs">
-                                <button class="mini-tab-btn active" id="layer-primary">Text Color</button>
-                                <button class="mini-tab-btn" id="layer-outline">BG Color</button>
-                                <button class="mini-tab-btn" id="layer-shadow">Shadow Color</button>
-                                <button class="mini-tab-btn" id="layer-highlight">Highlight Color</button>
-                                <button class="mini-tab-btn" id="layer-highlight-shadow">Highlight Shadow</button>
-                                <button class="mini-tab-btn" id="layer-canvas">Canvas Color</button>
-                            </div>
-                            <div class="color-picker-wrapper">
-                                <div id="color-picker-container"></div>
-                            </div>
-                            <div class="recent-colors">
-                                <div style="font-size: 11px; color:#888; margin-bottom:4px;">Recent:</div>
-                                <div id="color-palette" class="color-palette"></div>
-                            </div>
-                        </div>
-                        
-                        <div class="control-group size-group">
-                            <label>Size: </label>
-                            <div class="size-controls-stack">
+                        <!-- Subtab 3: Font -->
+                        <div id="design-font" class="design-subtab-panel">
+                            <div class="control-group size-group">
+                                <label>Size: </label>
                                 <div class="size-inputs-row">
                                     <input type="range" id="sub-size-slider" min="10" max="300" value="32" class="size-slider">
                                     <input type="number" id="sub-size" value="32" min="10" max="300" title="Font Size">
                                 </div>
                             </div>
-                        </div>
-
-
-                        <div class="control-group wrap-group">
-                            <label>Wrap Width (%): </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="sub-wrap-slider" min="10" max="100" value="95" class="size-slider">
-                                <input type="number" id="sub-wrap" value="95" min="10" max="100" title="Wrap Width (%)">
-                            </div>
-                        </div>
-                        <div class="control-group">
-                            <div class="section-header-row">
-                                <label>Shadow: </label>
-                                <div class="premium-switch">
-                                    <input type="checkbox" id="sub-shadow-enabled" checked>
-                                    <label for="sub-shadow-enabled"></label>
-                                </div>
-                            </div>
-                            <div class="size-controls-stack">
+                            <div class="control-group wrap-group">
+                                <label>Wrap Width (%): </label>
                                 <div class="size-inputs-row">
-                                    <span class="help-text-mini">X Offset:</span>
-                                    <input type="range" id="sub-shadow-x" min="-100" max="100" value="2" class="size-slider">
-                                    <input type="number" id="sub-shadow-x-input" value="2" min="-100" max="100">
+                                    <input type="range" id="sub-wrap-slider" min="10" max="100" value="95" class="size-slider">
+                                    <input type="number" id="sub-wrap" value="95" min="10" max="100" title="Wrap Width (%)">
                                 </div>
-                                <div class="size-inputs-row">
-                                    <span class="help-text-mini">Y Offset:</span>
-                                    <input type="range" id="sub-shadow-y" min="-100" max="100" value="2" class="size-slider">
-                                    <input type="number" id="sub-shadow-y-input" value="2" min="-100" max="100">
+                            </div>
+                            <div class="control-group">
+                                <div class="section-actions-row">
+                                    <label>Font: </label>
+                                    <button id="import-font-btn" class="btn mini-action-btn" title="Import Font (.ttf, .otf)">+ Add</button>
                                 </div>
-                                <div class="size-inputs-row">
-                                    <span class="help-text-mini">Shadow Blur:</span>
-                                    <input type="range" id="sub-shadow-blur" min="0" max="50" value="4" class="size-slider">
-                                    <input type="number" id="sub-shadow-blur-input" value="4" min="0" max="50">
+                                <div id="sub-font-chips" class="font-chip-container">
                                 </div>
                             </div>
                         </div>
-                        <div class="control-group">
-                            <div class="section-actions-row">
-                                <label>Font: </label>
-                                <button id="import-font-btn" class="btn mini-action-btn" title="Import Font (.ttf, .otf)">+ Add Font</button>
-                            </div>
-                            <div id="sub-font-chips" class="font-chip-container">
-                                <!-- Populated dynamically with font chips -->
-                            </div>
-                        </div>
-
 
                     </div>
+
                 </div>
                 <!-- Tab 3: Animation (Motion Effects) -->
                 <div id="animation-tab" class="tab-panel">

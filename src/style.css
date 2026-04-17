@@ -30,6 +30,7 @@ body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: #1a1a1a;
     color: #e0e0e0;
+    font-size: 11px;
     min-height: 100vh;
     overflow-y: auto;
     overflow-x: hidden;
@@ -43,24 +44,25 @@ body {
 
 /* Panes */
 .pane {
-    padding: 10px;
+    padding: 6px;
     overflow: hidden;
 }
 
 .top-row-pane {
-    height: 700px;
+    height: 500px;
     display: flex;
-    gap: 15px;
+    gap: 8px;
     background: radial-gradient(circle, #1a1a1a 0%, #080808 100%);
     position: relative;
-    padding: 15px;
+    padding: 8px;
     align-items: stretch;
     border-bottom: 2px solid #333;
     flex-shrink: 0;
 }
 
 .bottom-pane {
-    height: 50%;
+    flex: 1;
+    min-height: 400px;
     background-color: #252525;
     border-top: 2px solid #333;
     display: flex;
@@ -77,7 +79,7 @@ body {
 .preview-viewport {
     flex: 1;
     position: relative;
-    overflow: hidden;
+    overflow: visible;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -110,7 +112,7 @@ body {
 .main-video {
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    object-fit: cover;
     display: none; /* Hidden until video is loaded */
 }
 
@@ -125,7 +127,7 @@ body {
     right: 0;
     bottom: 0;
     pointer-events: none;
-    overflow: hidden;
+    overflow: visible;
 }
 
 #preview-wrap-box {
@@ -134,23 +136,20 @@ body {
     left: 0;
     width: 100%;
     height: 100%;
-    display: flex;
-    flex-direction: column;
     pointer-events: none;
-    box-sizing: border-box; /* Margins applied as padding */
+    z-index: 10;
 }
 
 #preview-text {
-    position: relative; /* Changed from absolute to flow with wrapper */
+    position: absolute; 
     display: inline-block;
-    align-self: center; /* Default centering */
     margin: 0;
     pointer-events: auto;
     cursor: move;
     font-size: 32px;
     color: white;
     text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
-    box-sizing: content-box; /* Match ASS content-only width */
+    box-sizing: border-box; /* Ensures maxWidth includes padding, matching Libass margins */
     white-space: pre-wrap;
     padding: 0;
     border: 2px dashed transparent;
@@ -185,9 +184,9 @@ body {
 .sub-props-panel {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 6px;
-    opacity: 0.5; /* Dim when no inactive subtitle */
+    gap: 3px;
+    padding: 4px;
+    opacity: 0.5;
     pointer-events: none;
     transition: opacity 0.2s;
 }
@@ -200,16 +199,16 @@ body {
 .prop-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
 }
 
 .prop-row.large-row {
-    gap: 15px;
+    gap: 8px;
     margin-top: 0;
 }
 
 .prop-row label {
-    font-size: 13px;
+    font-size: 10px;
     color: #ccc;
 }
 
@@ -222,18 +221,18 @@ body {
 .control-group {
     display: flex;
     align-items: flex-start;
-    gap: 15px;
+    gap: 8px;
     background: #2a2a2a;
-    padding: 8px 12px;
+    padding: 5px 8px;
     border-radius: 6px;
 }
 
 .alignment-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    gap: 4px;
     background: #1e1e1e;
-    padding: 8px;
+    padding: 5px;
     border-radius: 6px;
     width: fit-content;
 }
@@ -293,7 +292,7 @@ body {
 .size-inputs-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     margin-bottom: 0px;
 }
 
@@ -395,11 +394,11 @@ input[type="text"],
 .prop-row input[type="number"] {
     background: rgba(30, 30, 30, 0.7);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 6px;
+    border-radius: 4px;
     color: #f0f0f0;
-    padding: 6px 10px;
+    padding: 3px 6px;
     font-family: inherit;
-    font-size: 13px;
+    font-size: 11px;
     outline: none;
     transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
@@ -443,25 +442,25 @@ input[type=number]::-webkit-outer-spin-button {
 
 /* Controls Bar */
 .controls-bar {
-    height: 50px;
+    height: 36px;
     background-color: #333;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 15px;
+    padding: 0 10px;
     border-bottom: 1px solid #444;
 }
 
 .playback-controls {
     display: flex;
     align-items: center;
-    gap: 15px;
+    gap: 10px;
 }
 
 .settings-controls {
     display: flex;
     align-items: center;
-    gap: 15px;
+    gap: 10px;
 }
 
 #zoom-slider {
@@ -477,7 +476,7 @@ input[type=number]::-webkit-outer-spin-button {
 
 #current-time, #total-duration {
     font-family: monospace;
-    font-size: 14px;
+    font-size: 11px;
 }
 
 /* Waveform & Track */
@@ -486,9 +485,9 @@ input[type=number]::-webkit-outer-spin-button {
     background-color: #111;
     display: flex;
     flex-direction: column;
-    flex-shrink: 0;
+    flex: 1;
     position: relative;
-    overflow: hidden;
+    overflow: visible;
 }
 
 .timeline-scroll-wrapper {
@@ -497,7 +496,7 @@ input[type=number]::-webkit-outer-spin-button {
     flex-direction: column;
     width: 100%;
     overflow-x: auto;
-    overflow-y: hidden;
+    overflow-y: visible;
 }
 
 .marker-layer.hidden {
@@ -681,25 +680,27 @@ input[type=number]::-webkit-outer-spin-button {
 .resize-handle {
     position: absolute;
     top: 0;
-    width: 6px;
+    width: 12px;
     height: 100%;
     cursor: col-resize;
-    background-color: rgba(255, 255, 255, 0.2);
-    z-index: 11;
+    background-color: transparent;
+    z-index: 20;
 }
 
 .resize-handle:hover {
-    background-color: rgba(255, 255, 255, 0.5);
+    background-color: rgba(255, 255, 255, 0.4);
 }
 
 .handle-left {
-    left: 0;
+    left: -4px;
+    width: 16px;
     border-top-left-radius: 4px;
     border-bottom-left-radius: 4px;
 }
 
 .handle-right {
-    right: 0;
+    right: -4px;
+    width: 16px;
     border-top-right-radius: 4px;
     border-bottom-right-radius: 4px;
 }
@@ -779,16 +780,62 @@ input[type=number]::-webkit-outer-spin-button {
 .typography-controls-sidebar {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 5px;
+    gap: 4px;
+    padding: 3px;
     overflow-y: auto;
+}
+
+/* Design Subtabs */
+.design-subtab-header {
+    display: flex;
+    gap: 2px;
+    background: #111;
+    border-radius: 6px;
+    padding: 2px;
+    margin-bottom: 4px;
+    flex-shrink: 0;
+}
+
+.design-subtab-btn {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: #888;
+    padding: 4px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.design-subtab-btn:hover {
+    color: #ccc;
+    background: rgba(255,255,255,0.05);
+}
+
+.design-subtab-btn.active {
+    background: #333;
+    color: #fff;
+}
+
+.design-subtab-panel {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.design-subtab-panel.active {
+    display: flex;
 }
 
 .typography-controls-sidebar .control-group, .project-tab-content .control-group {
     flex-direction: column;
     align-items: stretch;
     background: #252525;
-    padding: 8px 12px;
+    padding: 5px 8px;
     border-radius: 4px;
     margin-bottom: 0;
 }
@@ -797,8 +844,8 @@ input[type=number]::-webkit-outer-spin-button {
     display: flex;
     background: #111;
     border-radius: 20px;
-    padding: 3px;
-    margin-bottom: 8px;
+    padding: 2px;
+    margin-bottom: 4px;
 }
 
 .mini-tab-btn {
@@ -806,8 +853,8 @@ input[type=number]::-webkit-outer-spin-button {
     background: transparent;
     border: none;
     color: #888;
-    padding: 6px;
-    font-size: 11px;
+    padding: 3px;
+    font-size: 9px;
     border-radius: 18px;
     cursor: pointer;
     transition: all 0.2s;
@@ -973,8 +1020,8 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .mapped-timeline-section {
-    width: 420px;
-    min-width: 380px;
+    width: 380px;
+    min-width: 320px;
     max-width: 650px;
     height: 100%;
     flex: 0 0 auto;
@@ -982,7 +1029,7 @@ input[type=number]::-webkit-outer-spin-button {
     flex-direction: column;
     background-color: #1a1a1a;
     border-radius: 6px;
-    padding: 12px;
+    padding: 8px;
     overflow: hidden;
     border-right: 1px solid #333;
 }
@@ -1002,17 +1049,17 @@ input[type=number]::-webkit-outer-spin-button {
 
 .tab-header {
     display: flex;
-    gap: 15px;
+    gap: 8px;
     border-bottom: 1px solid #333;
-    padding-bottom: 12px;
-    margin-bottom: 15px;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
 }
 
 .tab-btn {
     background: none;
     border: none;
     color: #666;
-    font-size: 12px;
+    font-size: 10px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -1285,11 +1332,12 @@ input[type=number]::-webkit-outer-spin-button {
 
 /* Buttons */
 .btn {
-    padding: 8px 16px;
+    padding: 5px 12px;
     border: none;
     border-radius: 4px;
     cursor: pointer;
     font-weight: 600;
+    font-size: 11px;
     transition: background 0.2s;
 }
 
@@ -1303,13 +1351,13 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .btn.small {
-    padding: 4px 10px;
-    font-size: 12px;
+    padding: 2px 8px;
+    font-size: 10px;
 }
 
 .btn.circle {
-    width: 32px;
-    height: 32px;
+    width: 26px;
+    height: 26px;
     border-radius: 50%;
     padding: 0;
     display: flex;
@@ -1317,6 +1365,7 @@ input[type=number]::-webkit-outer-spin-button {
     justify-content: center;
     background-color: #444;
     color: white;
+    font-size: 11px;
 }
 
 .btn.circle:hover {
@@ -1733,4 +1782,79 @@ input[type=number]::-webkit-outer-spin-button {
         transform: translateX(0) scale(1);
         opacity: 1;
     }
+}
+
+/* Multi-Track: Gutter Labels */
+.track-gutter-label {
+    position: absolute;
+    left: 0;
+    width: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #667eea;
+    background: rgba(30, 30, 50, 0.9);
+    border-right: 1px solid #333;
+    z-index: 25;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s ease;
+}
+.track-gutter-label:hover {
+    background: rgba(102, 126, 234, 0.2);
+}
+
+
+
+/* Track Context Menu */
+.track-context-menu {
+    position: fixed;
+    background: rgba(25, 25, 40, 0.95);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 4px 0;
+    min-width: 140px;
+    z-index: 10000;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+.context-menu-item {
+    padding: 8px 16px;
+    font-size: 12px;
+    color: #ccc;
+    cursor: pointer;
+    transition: background 0.1s;
+}
+.context-menu-item:hover {
+    background: rgba(102, 126, 234, 0.3);
+    color: white;
+}
+.context-menu-item.active {
+    color: #667eea;
+    font-weight: 700;
+}
+
+/* Secondary Preview Text (Multi-Sub) */
+.preview-text-secondary {
+    position: absolute;
+    display: inline-block;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.2;
+    z-index: 5;
+}
+
+/* Add Track Button */
+.add-track-btn {
+    color: #555 !important;
+    font-size: 16px !important;
+    font-weight: 400 !important;
+    border-top: 1px dashed #333;
+    background: transparent !important;
+}
+.add-track-btn:hover {
+    color: #667eea !important;
+    background: rgba(102, 126, 234, 0.1) !important;
 }
