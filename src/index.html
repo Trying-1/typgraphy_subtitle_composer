@@ -184,6 +184,8 @@
                                 <button class="chip" data-value="slide-left">← Slide</button>
                                 <button class="chip" data-value="slide-right">→ Slide</button>
                                 <button class="chip" data-value="zoom-in">Zoom</button>
+                                <button class="chip" data-value="elastic">Bounce</button>
+                                <button class="chip" data-value="glitch">Glitch</button>
                             </div>
                         </div>
 
@@ -201,6 +203,25 @@
                                 <input type="checkbox" id="anim-karaoke-pop">
                                 <label for="anim-karaoke-pop" style="font-size: 11px; margin-left: 8px;">Karaoke "Punch" (Active Word Pop)</label>
                             </div>
+                        </div>
+                        <div class="control-group">
+                            <label>Pulse Intensity: </label>
+                            <div class="size-inputs-row">
+                                <input type="range" id="pulse-intensity-slider" min="0" max="100" value="0" class="size-slider">
+                                <input type="number" id="pulse-intensity" value="0" min="0" max="100">
+                            </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>Batch Actions & Macros: </label>
+                            <div style="display: flex; gap: 8px; margin-top: 4px;">
+                                <button id="macro-staircase-btn" class="btn small action-btn" title="Stack selected segments vertically and sync end times">
+                                    <span style="font-weight: bold; margin-right: 4px;">📂</span> Staircase Stack
+                                </button>
+                            </div>
+                            <span class="help-text-mini" style="font-size: 9px; margin-top: 4px; display: block; opacity: 0.7;">
+                                Accumulates selected words vertically (Inverted Stack).
+                            </span>
                         </div>
 
                         <div class="animation-preview-vibe" style="margin-top: 20px;">
@@ -440,6 +461,7 @@
     </footer>
 
     <script src="lib/jassub/jassub.bundle.js"></script>
+    <script src="lib/animations.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

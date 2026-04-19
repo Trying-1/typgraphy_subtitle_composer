@@ -15,7 +15,7 @@ function hasCollision(subId, track, start, end, excludeIds = []) {
         !(end <= s.start || start >= s.end)
     );
 }
-let minTrackCount = 1;
+let minTrackCount = 6;
 let markers = [];
 let currentStartTime = null;
 let isVideo = false;
@@ -58,6 +58,9 @@ let initialSubY = 50;
 let groupInitialStates = [];
 let isXKeyPressed = false;
 let isYKeyPressed = false;
+let audioEnvelope = null; // Decoded pcm data for reactivity
+const pulseIntensitySlider = document.getElementById('pulse-intensity-slider');
+const pulseIntensityInput = document.getElementById('pulse-intensity');
 
 // DOM Elements
 const loadVideoBtn = document.getElementById('load-video-btn');
@@ -628,6 +631,7 @@ function initWavesurfer() {
         renderBackgroundTrack();
         renderMarkers();
         renderTimelineRuler();
+        extractAudioEnvelope();
         updatePreview(0); // Show actual first frame/state immediately
     });
     wavesurfer.on('play', () => {
@@ -654,6 +658,55 @@ function initWavesurfer() {
         renderMarkers();
         renderTimelineRuler();
     });
+}
+
+function extractAudioEnvelope() {
+    if (!wavesurfer) return;
+    try {
+        const buffer = wavesurfer.getDecodedData();
+        if (!buffer) return;
+
+        const data = buffer.getChannelData(0);
+        const sampleRate = buffer.sampleRate;
+        const duration = buffer.duration;
+        
+        const interval = 0.02; 
+        const samplesPerInterval = Math.floor(sampleRate * interval);
+        const totalIntervals = Math.floor(duration / interval);
+        
+        audioEnvelope = new Float32Array(totalIntervals);
+        let globalMax = 0;
+        
+        for (let i = 0; i < totalIntervals; i++) {
+            let max = 0;
+            const start = i * samplesPerInterval;
+            const end = Math.min(start + samplesPerInterval, data.length);
+            for (let j = start; j < end; j++) {
+                const val = Math.abs(data[j]);
+                if (val > max) max = val;
+            }
+            audioEnvelope[i] = max;
+            if (max > globalMax) globalMax = max;
+        }
+
+        // Normalize if we have volume, otherwise stay at 0
+        if (globalMax > 0) {
+            for (let i = 0; i < audioEnvelope.length; i++) {
+                audioEnvelope[i] /= globalMax;
+            }
+        }
+        
+        console.log('[DEBUG] Audio envelope normalized. Max Peak:', globalMax.toFixed(3));
+    } catch (e) {
+        console.warn('[DEBUG] Failed to extract audio envelope:', e);
+    }
+}
+
+function getPeakAt(time) {
+    if (!audioEnvelope || isNaN(time)) return 0;
+    const index = Math.floor(time / 0.02);
+    if (index < 0 || index >= audioEnvelope.length) return 0;
+    return audioEnvelope[index] || 0;
 }
 
 function renderTimelineRuler() {
@@ -750,11 +803,25 @@ function getActivePrimarySub(time) {
     if (allActiveSubs.length === 0) return null;
     
     // Priority 1: A sub that is currently selected
-    const selectedActive = allActiveSubs.find(s => selectedSubtitleIds.includes(s.id));
+    const selectedActive = allActiveSubs.find(s => selectedSubtitleIds.some(sid => String(sid) === String(s.id)));
     if (selectedActive) return selectedActive;
     
     // Priority 2: The chronologically first active sub (default fallback)
     return allActiveSubs[0];
+}
+
+/**
+ * NEW: Unified helper to determine which subtitle the sidebar should be editing.
+ * Priority: Manual Selection (Yellow) > Playhead Active (White).
+ */
+function getSidebarTargetSub(time) {
+    // 1. If we have a manual selection, THAT is the target
+    if (selectedSubtitleIds.length > 0) {
+        const firstId = String(selectedSubtitleIds[0]);
+        return subtitles.find(s => String(s.id) === firstId);
+    }
+    // 2. Fallback to playhead activity
+    return getActivePrimarySub(time);
 }
 
 // --- GLOBAL STYLING ENGINE ---
@@ -824,7 +891,7 @@ function applySubStyle(el, sub, currentTime = 0) {
     el.style.transform = `translate(${txBase}, -50%) scale(1.0) rotate(${rotation}deg)`;
 
     // 7. Shadow
-    const isShadowEnabled = sub.shadowEnabled ?? true;
+    const isShadowEnabled = sub.shadowEnabled ?? false;
     if (isShadowEnabled) {
         const sx = (sub.shadowX ?? 2) * subScale;
         const sy = (sub.shadowY ?? 2) * subScale;
@@ -915,11 +982,19 @@ function updatePreview(time) {
         overlay.insertBefore(el, overlay.firstChild);
     });
 
-    const activeSub = primarySub;
+    // ⚡ SELECTION PRIORITY: Sidebar follows manual selection (Yellow) first, then playhead (White).
+    const activeSub = getSidebarTargetSub(time);
     if (activeSub) {
-        applySubStyle(previewText, activeSub, time);
-        // Only override opacity if JASSUB is NOT active
-        previewText.style.opacity = jassubActive ? '0' : '1';
+        // Only render the "Active" preview text if it's actually under the playhead
+        const isUnderPlayhead = time >= activeSub.start && time <= activeSub.end;
+        if (isUnderPlayhead) {
+            applySubStyle(previewText, activeSub, time);
+            previewText.style.opacity = jassubActive ? '0' : '1';
+        } else {
+            // Selected but NOT under playhead: Hide preview text (standard NLE behavior)
+            // but the SIDEBAR will still edit the selected one (handled in syncing logic).
+            previewText.style.display = 'none';
+        }
         
         // Wrap box reset
         previewWrapBox.style.padding = '0';
@@ -1004,7 +1079,7 @@ function updatePreview(time) {
             subShadowYInput.value = activeSub.shadowY ?? (activeSub.shadowOffset ?? 2);
             subShadowBlur.value = activeSub.shadowBlur ?? 4;
             subShadowBlurInput.value = activeSub.shadowBlur ?? 4;
-            subShadowEnabled.checked = activeSub.shadowEnabled ?? true;
+            subShadowEnabled.checked = activeSub.shadowEnabled ?? false;
 
             // Sync Animation Chips
             const activeEffect = activeSub.entranceEffect || 'none';
@@ -1014,6 +1089,8 @@ function updatePreview(time) {
 
             animDurationInput.value = activeSub.animDuration || 300;
             animDurationSlider.value = activeSub.animDuration || 300;
+            pulseIntensityInput.value = activeSub.pulseIntensity || 0;
+            pulseIntensitySlider.value = activeSub.pulseIntensity || 0;
             animKaraokePop.checked = activeSub.karaokePop || false;
 
             renderRecentColors();
@@ -1251,14 +1328,7 @@ function renderBackgroundTrack() {
 function renderSubtitleTrack() {
     subtitleTrack.innerHTML = '';
     
-    // Clear selection when clicking on empty track space
-    subtitleTrack.onmousedown = (e) => {
-        if (e.target === subtitleTrack || e.target.classList.contains('track-gutter-label')) {
-            selectedSubtitleIds = [];
-            renderSubtitleTrack();
-            updatePreview(wavesurfer.getCurrentTime());
-        }
-    };
+    // Track width and container setup
     const duration = wavesurfer.getDuration();
     if (!duration) return;
 
@@ -1329,6 +1399,7 @@ function renderSubtitleTrack() {
         const textWrapper = document.createElement('div');
         textWrapper.className = 'track-text';
         textWrapper.textContent = sub.text;
+        textWrapper.style.color = sub.color || '#ffffff';
         block.appendChild(textWrapper);
 
         const durationSpan = document.createElement('div');
@@ -2314,12 +2385,19 @@ loadBgImageBtn.addEventListener('click', async () => {
 });
 
 // Deselection Listener: Click outside blocks to clear
-[timelineContainer, waveformContainer].forEach(container => {
+[timelineContainer, subtitleTrack, backgroundTrack].forEach(container => {
+    if (!container) return;
     container.addEventListener('mousedown', (e) => {
-        // Only clear if we didn't click a block (handled by stopPropagation)
-        // and only on primary click
+        // ONLY clear if we click the track background directly, or the gutter labels
+        // This prevents Waveform or Ruler clicks from clearing selection!
+        const isSelf = e.target === container;
+        const isGutter = e.target.classList.contains('track-gutter-label');
+        
+        if (!isSelf && !isGutter) return;
+
         if (e.button === 0) {
             selectedSubtitleIds = [];
+            selectedBackgroundId = null;
             renderSubtitleTrack();
             renderSubtitleList();
             updatePreview(wavesurfer.getCurrentTime());
@@ -2331,6 +2409,48 @@ loadBgImageBtn.addEventListener('click', async () => {
         }
     });
 });
+
+// MACRO: Staircase Stack (Inverted Accumulation)
+const macroStaircaseBtn = document.getElementById('macro-staircase-btn');
+if (macroStaircaseBtn) {
+    macroStaircaseBtn.addEventListener('click', () => {
+        if (selectedSubtitleIds.length < 2) {
+            alert('Select at least 2 segments to use the Staircase Stack.');
+            return;
+        }
+
+        pushToHistory();
+
+        // 1. Get selected objects as a copy
+        const targetSubs = subtitles.filter(s => selectedSubtitleIds.some(sid => String(sid) === String(s.id)));
+        
+        // 2. Sort by start time (chronological)
+        targetSubs.sort((a, b) => a.start - b.start);
+        
+        // 3. Find the end point of the last segment in the selection
+        const finalEnd = Math.max(...targetSubs.map(s => s.end));
+        
+        // 4. Apply transformation (Inverted Track Stack)
+        // Earlier subs go to HIGHER track indices (bottom of UI)
+        // Latest sub goes to track 0 (top of UI)
+        const stackCount = targetSubs.length;
+        
+        targetSubs.forEach((sub, index) => {
+            // For 5 subs: index 0 (earliest) -> Track 4, index 4 (latest) -> Track 0
+            sub.track = stackCount - 1 - index;
+            sub.end = finalEnd;
+        });
+
+        // 5. Ensure timeline has enough tracks visually
+        if (stackCount > minTrackCount) {
+            minTrackCount = stackCount;
+        }
+
+        renderSubtitleTrack();
+        renderSubtitleList();
+        updatePreview(wavesurfer.getCurrentTime());
+    });
+}
 
 clearBgImageBtn.addEventListener('click', () => {
     if (confirm('Clear all background images from the timeline?')) {
@@ -2763,11 +2883,29 @@ function generateAssContent() {
         let text = sub.text.replace(/\n/g, '\\N');
         let shadowText = text; // Version for the ghost layer
 
-        const subScale = sub.scale || 1.0;
+        const subScale = (sub.scale ?? 1.0);
+        const baseScaleX = Math.round(subScale * 100);
+        const baseScaleY = Math.round(subScale * 100);
+        
+        // --- AUDIO REACTIVITY (PULSE BAKING) ---
+        let pulseTags = "";
+        if (sub.pulseIntensity > 0 && typeof getPeakAt === 'function') {
+            const step = 0.04; // 25 FPS granularity for the "baking"
+            const duration = sub.end - sub.start;
+            for (let t = 0; t < duration; t += step) {
+                // Use Math.sqrt(peak) to make smaller transients more reactive
+                const peak = Math.sqrt(getPeakAt(sub.start + t) || 0);
+                const mult = 1.0 + (peak * ((sub.pulseIntensity || 0) / 100));
+                const sX = Math.round(baseScaleX * mult);
+                const sY = Math.round(baseScaleY * mult);
+                const tStart = Math.round(t * 1000);
+                const tEnd = Math.round((t + step) * 1000);
+                pulseTags += `\\t(${tStart},${tEnd},\\fscx${sX}\\fscy${sY})`;
+            }
+        }
+        
         const rotation = sub.rotation || 0;
         const assSize = ((sub.fontSize || 50) * subScale).toFixed(2);
-        const assScale = 100;
-
         const start = formatAssTime(sub.start || 0);
         const end = formatAssTime(sub.end || 0);
         
@@ -2828,30 +2966,24 @@ function generateAssContent() {
         else if (subAlign === 'left') mR = totalGapPx;
         else if (subAlign === 'right') mL = totalGapPx;
 
-        // Animations
-        const effect = sub.entranceEffect || 'none';
-        const dur = sub.animDuration || 300;
-        let animTags = "";
-        let finalPosTag = `\\pos(${finalAssX},${finalAssY})`;
-
-        if (effect === 'pop') {
-            animTags = `\\fscx0\\fscy0\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
-        } else if (effect === 'fade') {
-            animTags = `\\alpha&HFF&\\t(0,${dur},1.0,\\alpha&H00&)`;
-        } else if (effect === 'zoom-in') {
-            animTags = `\\fscx${Math.round(assScale*0.5)}\\fscy${Math.round(assScale*0.5)}\\t(0,${dur},1.0,\\fscx${assScale}\\fscy${assScale})`;
-        } else if (effect.startsWith('slide-')) {
-            let startX = parseFloat(finalAssX), startY = parseFloat(finalAssY);
-            const off = Math.round(playResY * 0.1);
-            if (effect === 'slide-up') startY += off;
-            else if (effect === 'slide-down') startY -= off;
-            else if (effect === 'slide-left') startX += off;
-            else if (effect === 'slide-right') startX -= off;
-            finalPosTag = `\\move(${startX.toFixed(2)},${startY.toFixed(2)},${finalAssX},${finalAssY},0,${dur})`;
-        }
+        // Animations (Modular Engine)
+        const effectType = sub.entranceEffect || 'none';
+        const effectDur = sub.animDuration || 300;
+        
+        const mainAnim = AnimationEngine.getEntranceTags(
+            effectType, 
+            effectDur, 
+            assX, 
+            assY, 
+            playResY, 
+            baseScaleX
+        );
+        
+        let finalPosTag = mainAnim.finalPos;
+        let animTags = mainAnim.animTags + pulseTags;
 
         // Layer Rendering
-        const isShadowEnabled = sub.shadowEnabled ?? true;
+        const isShadowEnabled = sub.shadowEnabled ?? false;
         const isBgVisible = sub.backgroundColor && sub.backgroundColor.length === 9 && sub.backgroundColor.substring(7, 9).toLowerCase() !== '00';
         const styleName = isBgVisible ? 'OpaqueBox' : 'Default';
 
@@ -2862,18 +2994,21 @@ function generateAssContent() {
             const sr = sHex.substring(1,3), sg = sHex.substring(3,5), sb = sHex.substring(5,7), sa = sHex.substring(7,9);
             const assSA = (255 - parseInt(sa, 16)).toString(16).padStart(2, '0').toUpperCase();
             
-            const shX = (assX + (shadowOX * subScale)).toFixed(2);
-            const shY = (assY + (shadowOY * subScale)).toFixed(2);
-            let shadowPosTag = `\\pos(${shX},${shY})`;
-            if (effect.startsWith('slide-')) {
-                let ssX = parseFloat(shX), ssY = parseFloat(shY);
-                const off = Math.round(playResY * 0.1);
-                if (effect === 'slide-up') ssY += off; else if (effect === 'slide-down') ssY -= off;
-                else if (effect === 'slide-left') ssX += off; else if (effect === 'slide-right') ssX -= off;
-                shadowPosTag = `\\move(${ssX.toFixed(2)},${ssY.toFixed(2)},${shX},${shY},0,${dur})`;
-            }
+            const shX_off = shadowOX * subScale;
+            const shY_off = shadowOY * subScale;
 
-            let ghostTags = `\\an${assAn}${shadowPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur${(sB * subScale).toFixed(1)}\\shad0${animTags}`;
+            const shadowAnim = AnimationEngine.getEntranceTags(
+                effectType,
+                effectDur,
+                assX,
+                assY,
+                playResY,
+                baseScaleX,
+                shX_off,
+                shY_off
+            );
+
+            let ghostTags = `\\an${assAn}${shadowAnim.finalPos}\\fs${assSize}\\fscx${baseScaleX}\\fscy${baseScaleY}\\blur${(sB * subScale).toFixed(1)}\\shad0${shadowAnim.animTags}${pulseTags}`;
             ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
             if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
             if (rotation) ghostTags += `\\frz${rotation}`;
@@ -2882,7 +3017,7 @@ function generateAssContent() {
         }
 
         // Layer 1: Primary Text (Always anchored at EXACT assX/Y, no shadow drift)
-        let primaryTags = `\\an${assAn}${finalPosTag}\\fs${assSize}\\fscx${assScale}\\fscy${assScale}\\blur0\\shad0${animTags}`;
+        let primaryTags = `\\an${assAn}${finalPosTag}\\fs${assSize}\\fscx${baseScaleX}\\fscy${baseScaleY}\\blur0\\shad0${animTags}`;
         if (sub.fontOverride) primaryTags += `\\fn${getFontName(sub.fontOverride)}`;
         if (rotation) primaryTags += `\\frz${rotation}`;
 
@@ -3087,7 +3222,7 @@ function updateLayerButtons() {
 
 function syncPickerToActiveLayer() {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = getActivePrimarySub(time);
+    const activeSub = getSidebarTargetSub(time);
     
     if (currentColorLayer === 'canvas') {
         colorPicker.color.hex8String = globalCanvasColor;
@@ -3207,7 +3342,7 @@ function renderRecentColors() {
 }
 
 // Other Property Inputs (Batch Support)
-[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop].forEach(input => {
+[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop, pulseIntensitySlider, pulseIntensityInput].forEach(input => {
     input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
         const time = wavesurfer.getCurrentTime();
         const val = input.value;
@@ -3233,12 +3368,14 @@ function renderRecentColors() {
         if (input === subPosYSlider) subPosYInput.value = parseFloat(val).toFixed(1);
         if (input === subPosYInput) subPosYSlider.value = val;
         if (input === subScaleSlider) subScaleInput.value = val;
+        else if (input === pulseIntensitySlider) pulseIntensityInput.value = val;
+        else if (input === pulseIntensityInput) pulseIntensitySlider.value = val;
         if (input === subScaleInput) subScaleSlider.value = val;
 
         
         let targetSubIds = selectedSubtitleIds;
         if (targetSubIds.length === 0) {
-            const activeHead = getActivePrimarySub(time);
+            const activeHead = getSidebarTargetSub(time);
             if (activeHead) targetSubIds = [activeHead.id];
         }
 
@@ -3257,6 +3394,7 @@ function renderRecentColors() {
                     if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val) / 100;
                     if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val) / 100;
                     if (input === subScaleInput || input === subScaleSlider) sub.scale = parseFloat(val) / 100;
+                    if (input === pulseIntensityInput || input === pulseIntensitySlider) sub.pulseIntensity = parseInt(val);
                 }
             });
             updatePreview(time);
