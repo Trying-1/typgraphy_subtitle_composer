@@ -183,7 +183,7 @@ let lastJassubWidth = 0;
 let lastJassubHeight = 0;
 
 // Sync JASSUB with the latest subtitle data
-async function syncJassub() {
+async function syncJassub(skipBaking = false) {
     if (!jassubInstance) return;
     
     // Concurrency Guard: Don't stack multiple syncs
@@ -947,6 +947,27 @@ function getSidebarTargetSub(time) {
     return getActivePrimarySub(time);
 }
 
+/**
+ * Syncs UI panels and open Pickers when the subtitle selection changes.
+ */
+function onSelectionChanged() {
+    renderSubtitleTrack();
+    renderSubtitleList();
+    updatePreview(wavesurfer.getCurrentTime());
+    
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = getSidebarTargetSub(time);
+    if (!activeSub) return;
+
+    // Dynamically refresh open Pickers to follow the selection
+    if (window.FontPicker && window.FontPicker.overlay) {
+        window.FontPicker.refresh(activeSub.fontOverride || projectDefaultFont, activeSub.text);
+    }
+    if (window.QuickColorPicker && window.QuickColorPicker.overlay) {
+        window.QuickColorPicker.refresh(activeSub.color || '#ffffffff');
+    }
+}
+
 // --- GLOBAL STYLING ENGINE ---
 function applySubStyle(el, sub, currentTime = 0) {
     if (!el || !sub) return;
@@ -1593,8 +1614,7 @@ function renderSubtitleTrack() {
                     wavesurfer.setTime(sub.start);
                     if (isVideo) mainVideo.currentTime = sub.start;
                 }
-                updatePreview(wavesurfer.getCurrentTime());
-                renderSubtitleTrack();
+                onSelectionChanged();
             } else {
                 return;
             }
@@ -1979,6 +1999,10 @@ function renderSubtitleList() {
         contentWrapper.onclick = () => {
             wavesurfer.setTime(sub.start);
             if (isVideo) mainVideo.currentTime = sub.start;
+            
+            // Set selection and sync pickers
+            selectedSubtitleIds = [sub.id];
+            onSelectionChanged();
         };
         
         const deleteBtn = document.createElement('button');
@@ -2535,44 +2559,55 @@ loadBgImageBtn.addEventListener('click', async () => {
 
 // MACRO: Staircase Stack (Inverted Accumulation)
 const macroStaircaseBtn = document.getElementById('macro-staircase-btn');
-if (macroStaircaseBtn) {
-    macroStaircaseBtn.addEventListener('click', () => {
-        if (selectedSubtitleIds.length < 2) {
-            alert('Select at least 2 segments to use the Staircase Stack.');
-            return;
-        }
 
-        pushToHistory();
+function applyStaircaseStack() {
+    if (selectedSubtitleIds.length < 2) {
+        showToast('Select at least 2 segments to use the Staircase Stack.');
+        return;
+    }
 
-        // 1. Get selected objects as a copy
-        const targetSubs = subtitles.filter(s => selectedSubtitleIds.some(sid => String(sid) === String(s.id)));
-        
-        // 2. Sort by start time (chronological)
-        targetSubs.sort((a, b) => a.start - b.start);
-        
-        // 3. Find the end point of the last segment in the selection
-        const finalEnd = Math.max(...targetSubs.map(s => s.end));
-        
-        // 4. Apply transformation (Inverted Track Stack)
-        // Earlier subs go to HIGHER track indices (bottom of UI)
-        // Latest sub goes to track 0 (top of UI)
-        const stackCount = targetSubs.length;
-        
-        targetSubs.forEach((sub, index) => {
-            // For 5 subs: index 0 (earliest) -> Track 4, index 4 (latest) -> Track 0
-            sub.track = stackCount - 1 - index;
-            sub.end = finalEnd;
-        });
+    pushToHistory();
 
-        // 5. Ensure timeline has enough tracks visually
-        if (stackCount > minTrackCount) {
-            minTrackCount = stackCount;
-        }
-
-        renderSubtitleTrack();
-        renderSubtitleList();
-        updatePreview(wavesurfer.getCurrentTime());
+    // 1. Get selected objects as a copy
+    const targetSubs = subtitles.filter(s => selectedSubtitleIds.some(sid => String(sid) === String(s.id)));
+    
+    // 2. Sort by start time (chronological)
+    targetSubs.sort((a, b) => a.start - b.start);
+    
+    // 3. Find the end point of the last segment in the selection
+    const finalEnd = Math.max(...targetSubs.map(s => s.end));
+    
+    // 4. Apply transformation (Inverted Track Stack + Vertical Arrangement)
+    const stackCount = targetSubs.length;
+    const spacingY = 8; // 8% vertical spacing between segments
+    const startY = 50 - ((stackCount - 1) * spacingY) / 2; // Center the stack vertically
+    
+    targetSubs.forEach((sub, index) => {
+        // Timeline: Earlier subs go to HIGHER track indices (bottom of UI)
+        sub.track = stackCount - 1 - index;
+        sub.end = finalEnd;
+        
+        // Preview: Earlier subs (index small) go to TOP of preview (Y small)
+        sub.y = startY + (index * spacingY);
+        sub.x = 50; // Center horizontally as part of the clean stack
     });
+
+    // 5. Ensure timeline has enough tracks visually
+    if (stackCount > minTrackCount) {
+        minTrackCount = stackCount;
+    }
+
+    renderSubtitleTrack();
+    renderSubtitleList();
+    updatePreview(wavesurfer.getCurrentTime());
+    syncJassub();
+    ipcRenderer.invoke('save-subtitles', subtitles);
+    
+    showToast(`Staircase Stack applied to ${stackCount} segments`);
+}
+
+if (macroStaircaseBtn) {
+    macroStaircaseBtn.addEventListener('click', applyStaircaseStack);
 }
 
 clearBgImageBtn.addEventListener('click', () => {
@@ -2839,6 +2874,124 @@ window.addEventListener('keydown', (e) => {
         updatePreview(wavesurfer.getCurrentTime());
         return;
     }
+
+    // T = Staircase Stack Macro
+    if (e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        applyStaircaseStack();
+        return;
+    }
+
+    // F = Font Picker
+    if (e.key.toLowerCase() === 'f') {
+        if (selectedSubtitleIds.length > 0) {
+            e.preventDefault();
+            const firstSub = subtitles.find(s => selectedSubtitleIds.includes(s.id));
+            const currentFont = firstSub ? (firstSub.fontOverride || projectDefaultFont) : projectDefaultFont;
+            const previewText = firstSub ? firstSub.text : 'Font Preview';
+            
+            // Capture original fonts for cancellation support
+            const originalFonts = new Map();
+            subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                originalFonts.set(sub.id, sub.fontOverride);
+            });
+
+            window.FontPicker.show(
+                cachedFonts, 
+                cachedFavorites, 
+                currentFont,
+                previewText,
+                (fontName) => {
+                    // 1. Finalize Selection
+                    pushToHistory();
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.fontOverride = fontName;
+                    });
+                    renderSubtitleTrack();
+                    renderSubtitleList();
+                    updatePreview(wavesurfer.getCurrentTime());
+                    syncJassub();
+                    updatePreview(wavesurfer.getCurrentTime());
+                    ipcRenderer.invoke('save-subtitles', subtitles);
+                    showToast(`Font set to: ${fontName}`);
+                },
+                (fontName) => {
+                    // 2. Live Preview (FAST - Skip Baking)
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.fontOverride = fontName;
+                    });
+                    syncJassub(true); // FAST TRACK
+                },
+                () => {
+                    // 3. Cancel/Revert
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.fontOverride = originalFonts.get(sub.id);
+                    });
+                    syncJassub();
+                    updatePreview(wavesurfer.getCurrentTime());
+                },
+                (fontName) => {
+                    // 4. Toggle Favorite
+                    if (cachedFavorites.includes(fontName)) {
+                        cachedFavorites = cachedFavorites.filter(f => f !== fontName);
+                    } else {
+                        cachedFavorites.push(fontName);
+                    }
+                    ipcRenderer.invoke('save-favorite-fonts', cachedFavorites);
+                }
+            );
+        }
+        return;
+    }
+
+    // I = Color Picker
+    if (e.key.toLowerCase() === 'i') {
+        if (selectedSubtitleIds.length > 0) {
+            e.preventDefault();
+            const firstSub = subtitles.find(s => selectedSubtitleIds.includes(s.id));
+            const currentColor = firstSub ? (firstSub.color || '#FFFFFF') : '#FFFFFF';
+
+            // Capture original colors for cancellation
+            const originalColors = new Map();
+            subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                originalColors.set(sub.id, sub.color);
+            });
+
+            window.QuickColorPicker.show(
+                currentColor,
+                (hex) => {
+                    // 1. Finalize
+                    pushToHistory();
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.color = hex;
+                    });
+                    renderSubtitleTrack();
+                    renderSubtitleList();
+                    updatePreview(wavesurfer.getCurrentTime());
+                    syncJassub();
+                    updatePreview(wavesurfer.getCurrentTime());
+                    ipcRenderer.invoke('save-subtitles', subtitles);
+                    showToast(`Color set to: ${hex}`);
+                },
+                (hex) => {
+                    // 2. Preview
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.color = hex;
+                    });
+                    syncJassub(true);
+                },
+                () => {
+                    // 3. Cancel
+                    subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
+                        sub.color = originalColors.get(sub.id);
+                    });
+                    syncJassub();
+                    updatePreview(wavesurfer.getCurrentTime());
+                }
+            );
+        }
+        return;
+    }
     if (e.ctrlKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const time = wavesurfer.getCurrentTime();
@@ -3052,7 +3205,8 @@ function getFontName(val) {
     return val;
 }
 
-function generateAssContent() {
+function generateAssContent(options = {}) {
+    const skipBaking = options.skipBaking || false;
     const selectedFont = getFontName(projectDefaultFont);
     
     // Map ratio selection to ASS play resolutions
@@ -3090,7 +3244,7 @@ function generateAssContent() {
         
         // --- AUDIO REACTIVITY (PULSE BAKING) ---
         let pulseTags = "";
-        if (sub.pulseIntensity > 0 && typeof getPeakAt === 'function') {
+        if (sub.pulseIntensity > 0 && typeof getPeakAt === 'function' && !skipBaking) {
             const step = 0.04; // 25 FPS granularity for the "baking"
             const duration = sub.end - sub.start;
             for (let t = 0; t < duration; t += step) {
