@@ -178,23 +178,40 @@
                             <div id="anim-entrance-chips" class="chip-container">
                                 <button class="chip active" data-value="none">None</button>
                                 <button class="chip" data-value="pop">Pop</button>
+                                <button class="chip" data-value="elastic">Elastic</button>
                                 <button class="chip" data-value="fade">Fade</button>
+                                <button class="chip" data-value="zoom-in">Zoom In</button>
+                                <button class="chip" data-value="glitch">Glitch</button>
+                                <button class="chip" data-value="typewriter">Typewriter</button>
+                                <button class="chip" data-value="wipe">Wipe</button>
                                 <button class="chip" data-value="slide-up">↑ Slide</button>
                                 <button class="chip" data-value="slide-down">↓ Slide</button>
-                                <button class="chip" data-value="slide-left">← Slide</button>
-                                <button class="chip" data-value="slide-right">→ Slide</button>
-                                <button class="chip" data-value="zoom-in">Zoom</button>
-                                <button class="chip" data-value="elastic">Bounce</button>
-                                <button class="chip" data-value="glitch">Glitch</button>
                             </div>
                         </div>
 
                         <div class="control-group">
-                            <label>Duration (ms): </label>
-                            <div class="size-inputs-row">
-                                <input type="range" id="anim-duration-slider" min="100" max="2000" value="300" class="size-slider" step="50">
-                                <input type="number" id="anim-duration" value="300" min="100" max="2000" step="50">
+                            <label>Exit Effect: </label>
+                            <div id="anim-exit-chips" class="chip-container">
+                                <button class="chip active" data-value="none">None</button>
+                                <button class="chip" data-value="fade-out">Fade</button>
+                                <button class="chip" data-value="throw-out">Throw Out</button>
+                                <button class="chip" data-value="zoom-out">Zoom Out</button>
                             </div>
+                        </div>
+
+                        <div class="control-group">
+                            <label>Duration & Exit Sync: </label>
+                            <div class="size-inputs-row">
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Entrance (ms)</span>
+                                    <input type="number" id="anim-duration" value="300" step="50" style="width: 100%;">
+                                </div>
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Exit (ms)</span>
+                                    <input type="number" id="anim-exit-duration" value="300" step="50" style="width: 100%;">
+                                </div>
+                            </div>
+                            <input type="range" id="anim-duration-slider" min="50" max="2000" value="300" class="size-slider" step="50">
                         </div>
 
                         <div class="control-group">
@@ -297,11 +314,19 @@
                             <label>Project Actions</label>
                             <div class="action-grid">
                                 <button id="new-project-btn" class="btn small action-btn danger">New Project</button>
+                                <span></span> <!-- Spacer -->
+                                
                                 <button id="load-video-btn" class="btn small action-btn">Load Video</button>
+                                <button id="clear-video-btn" class="btn small action-btn" title="Unload Video Source">Clear Video</button>
+                                
                                 <button id="load-audio-btn" class="btn small action-btn">Load Audio</button>
+                                <button id="clear-audio-btn" class="btn small action-btn" title="Unload Audio Source">Clear Audio</button>
+                                
                                 <button id="load-bg-image-btn" class="btn small action-btn" title="Set Background Image">Set BG</button>
+                                <button id="clear-bg-image-btn" class="btn small action-btn" title="Remove Background Images">Clear BG</button>
+                                
                                 <button id="import-subtitles-btn" class="btn small action-btn" title="Import JSON or SRT data">Import Subs</button>
-                                <button id="clear-bg-image-btn" class="btn small action-btn" title="Remove Background Image">Clear BG</button>
+                                <button id="clear-subtitles-btn-proj" class="btn small action-btn danger" title="Clear all subtitles">Clear Subtitles</button>
                             </div>
                             <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px;">
                                 <input type="checkbox" id="import-overwrite-styles" checked style="cursor: pointer;">
@@ -356,6 +381,9 @@
                         <div id="preview-wrap-box">
                             <div id="preview-text"></div>
                         </div>
+                        <!-- Alignment Guides (Figma-style) -->
+                        <div id="guide-v" class="snap-guide vertical"></div>
+                        <div id="guide-h" class="snap-guide horizontal"></div>
                     </div>
                     <div class="safe-area-guide"></div>
                 </div>

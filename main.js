@@ -211,6 +211,10 @@ ipcMain.handle('save-project-paths', async (event, paths) => {
     saveConfig({ projectPaths: paths });
 });
 
+ipcMain.handle('save-last-file', async (event, filePath) => {
+    saveConfig({ lastFile: filePath });
+});
+
 ipcMain.handle('save-srt', async (event, srtContent) => {
     const outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });

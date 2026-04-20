@@ -13,7 +13,7 @@ window.AnimationEngine = {
      * @param {number} baseScale - The base scale factor (default 100)
      * @returns {Object} { finalPos: string, animTags: string }
      */
-    getEntranceTags(type, duration, x, y, playResY, baseScale = 100, offsetX = 0, offsetY = 0) {
+    getEntranceTags(type, duration, x, y, playResY, baseScale = 100, offsetX = 0, offsetY = 0, textWidth = 1000) {
         let animTags = "";
         const finalX = x + offsetX;
         const finalY = y + offsetY;
@@ -33,7 +33,6 @@ window.AnimationEngine = {
                 break;
 
             case 'elastic':
-                // Premium "Overshoot" or "Elastic" bounce
                 const mid = Math.round(duration * 0.6);
                 const overshoot = Math.round(baseScale * 1.15);
                 animTags = `\\fscx0\\fscy0\\t(0,${mid},2.0,\\fscx${overshoot}\\fscy${overshoot})` +
@@ -44,6 +43,13 @@ window.AnimationEngine = {
                 animTags = `\\alpha&HA0&\\t(0,100,\\fscx${baseScale+5}\\fscy${baseScale+5})` +
                            `\\t(100,200,\\fscx${baseScale-5}\\fscy${baseScale-5})` +
                            `\\t(200,${duration},1.0,\\alpha&H00&\\fscx${baseScale}\\fscy${baseScale})`;
+                break;
+
+            case 'typewriter':
+            case 'wipe':
+                // Box wipe reveal using \clip. Assume textWidth passed for precision.
+                const clipW = textWidth || 1920;
+                animTags = `\\clip(0,0,0,${playResY})\\t(0,${duration},\\clip(0,0,${clipW},${playResY}))`;
                 break;
 
             case 'slide-up':
@@ -61,10 +67,37 @@ window.AnimationEngine = {
                 break;
 
             default:
-                // No animation
                 animTags = "";
         }
 
         return { finalPos, animTags };
+    },
+
+    /**
+     * Generates ASS tags for exit effects.
+     */
+    getExitTags(type, duration, totalDurationMs, x, y, playResX, playResY, baseScale = 100) {
+        let animTags = "";
+        const startTime = totalDurationMs - duration;
+        if (startTime < 0) return "";
+
+        switch (type) {
+            case 'fade-out':
+                animTags = `\\t(${startTime},${totalDurationMs},\\alpha&HFF&)`;
+                break;
+            case 'throw-out':
+                // Fast move + scale down
+                animTags = `\\t(${startTime},${totalDurationMs},2.0,\\fscx0\\fscy0\\move(${x},${y},${x+200},${y-200}))`;
+                // Wait, \move can't be inside \t. Use separate tags or \t with \pos? No.
+                // Standard throw: use \t for scale/alpha and just fly out.
+                animTags = `\\t(${startTime},${totalDurationMs},1.5,\\fscx0\\fscy0\\alpha&HFF&)`;
+                break;
+            case 'zoom-out':
+                animTags = `\\t(${startTime},${totalDurationMs},\\fscx0\\fscy0)`;
+                break;
+            default:
+                animTags = "";
+        }
+        return animTags;
     }
 };

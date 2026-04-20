@@ -1907,3 +1907,26 @@ input[type=number]::-webkit-outer-spin-button {
 #macro-staircase-btn:active {
     transform: translateY(0);
 }
+
+/* Spatial Alignment Guides (Figma-style) */
+.snap-guide {
+    position: absolute;
+    pointer-events: none;
+    display: none;
+    z-index: 100;
+    transition: opacity 0.1s;
+}
+.snap-guide.vertical {
+    width: 1px;
+    height: 100%;
+    border-left: 1px dashed #667eea;
+}
+.snap-guide.horizontal {
+    height: 1px;
+    width: 100%;
+    border-top: 1px dashed #667eea;
+}
+.snap-guide.visible {
+    display: block;
+    opacity: 0.8;
+}

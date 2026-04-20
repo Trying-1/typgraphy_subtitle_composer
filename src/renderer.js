@@ -58,6 +58,8 @@ let initialSubY = 50;
 let groupInitialStates = [];
 let isXKeyPressed = false;
 let isYKeyPressed = false;
+let hasUsedSKeyAction = false;
+let hasUsedRKeyAction = false;
 let audioEnvelope = null; // Decoded pcm data for reactivity
 const pulseIntensitySlider = document.getElementById('pulse-intensity-slider');
 const pulseIntensityInput = document.getElementById('pulse-intensity');
@@ -66,11 +68,16 @@ const pulseIntensityInput = document.getElementById('pulse-intensity');
 const loadVideoBtn = document.getElementById('load-video-btn');
 const loadAudioBtn = document.getElementById('load-audio-btn');
 const importSubtitlesBtn = document.getElementById('import-subtitles-btn');
+const clearSubtitlesProjBtn = document.getElementById('clear-subtitles-btn-proj');
+const clearVideoBtn = document.getElementById('clear-video-btn');
+const clearAudioBtn = document.getElementById('clear-audio-btn');
 const exportSrtBtn = document.getElementById('export-srt-btn');
 const exportAssBtn = document.getElementById('export-ass-btn');
 
 const mainVideo = document.getElementById('main-video');
 const videoContainer = document.getElementById('video-container');
+const guideV = document.getElementById('guide-v');
+const guideH = document.getElementById('guide-h');
 
 // --- JASSUB (WASM Libass) Initialization ---
 let jassubInstance = null;
@@ -243,6 +250,29 @@ const zoomSlider = document.getElementById('zoom-slider');
 const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
 const clearMarkersBtn = document.getElementById('clear-markers-btn');
 let projectDefaultFont = 'Arial';
+
+/**
+ * Returns the effective project duration.
+ * Prioritizes loaded media, but falls back to the last segment's end time.
+ */
+function getProjectDuration() {
+    let wsDur = (wavesurfer && typeof wavesurfer.getDuration === 'function') ? wavesurfer.getDuration() : 0;
+    if (wsDur > 0) return wsDur;
+    
+    const lastSub = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.end)) : 0;
+    const lastBG = backgrounds.length > 0 ? Math.max(...backgrounds.map(b => b.end)) : 0;
+    // Default to at least 10 seconds to keep the timeline usable
+    return Math.max(lastSub, lastBG, 10);
+}
+
+/**
+ * Calculates the physical width of the timeline based on zoom and project duration.
+ */
+function getTimelineWidth() {
+    const duration = getProjectDuration();
+    const minPxPerSec = Number(zoomSlider.value);
+    return Math.max(timelineContainer.offsetWidth, duration * minPxPerSec);
+}
 const fontSelector = { value: 'Arial', addEventListener: () => {} }; 
 const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
 const clearSubtitlesBtn = document.getElementById('clear-subtitles-btn');
@@ -315,6 +345,8 @@ const assetAddPlayheadBtn = document.getElementById('asset-add-playhead-btn');
 const assetStatusEl = document.getElementById('asset-selection-status');
 const importOverwriteToggle = document.getElementById('import-overwrite-styles');
 const animEntranceChips = document.getElementById('anim-entrance-chips');
+const animExitChips = document.getElementById('anim-exit-chips');
+const animExitDurationInput = document.getElementById('anim-exit-duration');
 const animDurationSlider = document.getElementById('anim-duration-slider');
 const animDurationInput = document.getElementById('anim-duration');
 const animKaraokePop = document.getElementById('anim-karaoke-pop');
@@ -346,9 +378,11 @@ previewText.addEventListener('mousedown', (e) => {
     pushToHistory(); // Snapshot before change
     if (isSKeyPressed) {
         isScalingText = true;
+        hasUsedSKeyAction = true;
         lastMouseY = e.clientY;
     } else if (isRKeyPressed) {
         isRotatingText = true;
+        hasUsedRKeyAction = true;
         lastMouseX = e.clientX;
     } else {
         isDraggingText = true;
@@ -489,6 +523,55 @@ document.addEventListener('mousemove', (e) => {
         let x = initialSubX + normDX;
         let y = initialSubY + normDY;
 
+        // 🚀 ALIGNMENT GUIDES & SNAPPING
+        let snapX = null;
+        let snapY = null;
+        const SNAP_THRESHOLD = 0.015; // 1.5% sensitivity
+
+        // Candidates: Center (0.5) and Other active subs
+        const candidatesX = [0.5];
+        const candidatesY = [0.5];
+        
+        const otherVisibleSubs = subtitles.filter(s => 
+            time >= s.start && time <= s.end && 
+            String(s.id) !== String(activeSub.id)
+        );
+        otherVisibleSubs.forEach(s => {
+            if (s.x !== undefined) candidatesX.push(s.x);
+            if (s.y !== undefined) candidatesY.push(s.y);
+        });
+
+        // Horizontal Snapping (Vertical Guide)
+        for (const cx of candidatesX) {
+            if (Math.abs(x - cx) < SNAP_THRESHOLD) {
+                snapX = cx;
+                break;
+            }
+        }
+        // Vertical Snapping (Horizontal Guide)
+        for (const cy of candidatesY) {
+            if (Math.abs(y - cy) < SNAP_THRESHOLD) {
+                snapY = cy;
+                break;
+            }
+        }
+
+        if (snapX !== null) {
+            x = snapX;
+            guideV.style.left = `${(x * 100).toFixed(2)}%`;
+            guideV.classList.add('visible');
+        } else {
+            guideV.classList.remove('visible');
+        }
+
+        if (snapY !== null) {
+            y = snapY;
+            guideH.style.top = `${(y * 100).toFixed(2)}%`;
+            guideH.classList.add('visible');
+        } else {
+            guideH.classList.remove('visible');
+        }
+
         // Clamping (Allow roughly -100% to 200% reach)
         x = Math.max(-1, Math.min(2, x));
         y = Math.max(-1, Math.min(2, y));
@@ -501,8 +584,12 @@ document.addEventListener('mousemove', (e) => {
             activeSub.x = x;
             activeSub.y = y;
             updatePreview(time);
-            syncJassub(); // Live update JASSUB while dragging
+            syncJassub(); 
         }
+    } else {
+        // Hide guides if not dragging
+        if (guideV) guideV.classList.remove('visible');
+        if (guideH) guideH.classList.remove('visible');
     }
 });
 
@@ -564,6 +651,47 @@ previewViewport.addEventListener('wheel', (e) => {
             canvasOffsetY = mouseY - vCenterY - (canvasPointY * canvasScale);
 
             syncCanvasTransform();
+        }
+    } else if (isSKeyPressed) {
+        // S + Wheel = Scaling
+        e.preventDefault();
+        const time = wavesurfer.getCurrentTime();
+        const activeSub = getActivePrimarySub(time);
+        if (activeSub) {
+            hasUsedSKeyAction = true;
+            const delta = e.deltaY > 0 ? 0.95 : 1.05;
+            const currentScale = activeSub.scale || 1.0;
+            const newScale = Math.max(0.1, Math.min(10.0, currentScale * delta));
+            activeSub.scale = newScale;
+            
+            // Sync UI
+            subScaleInput.value = Math.round(newScale * 100);
+            subScaleSlider.value = Math.round(newScale * 100);
+            
+            updatePreview(time);
+            syncJassub();
+        }
+    } else if (isRKeyPressed) {
+        // R + Wheel = Rotation
+        e.preventDefault();
+        const time = wavesurfer.getCurrentTime();
+        const activeSub = getActivePrimarySub(time);
+        if (activeSub) {
+            hasUsedRKeyAction = true;
+            const delta = e.deltaY > 0 ? 5 : -5; // 5 degree steps
+            let newRot = (activeSub.rotation || 0) + delta;
+            
+            if (newRot > 180) newRot -= 360;
+            if (newRot < -180) newRot += 360;
+            
+            activeSub.rotation = newRot;
+            
+            // Sync UI
+            subRotationInput.value = Math.round(newRot);
+            subRotationSlider.value = Math.round(newRot);
+            
+            updatePreview(time);
+            syncJassub();
         }
     }
 }, { passive: false });
@@ -711,12 +839,8 @@ function getPeakAt(time) {
 
 function renderTimelineRuler() {
     timelineRuler.innerHTML = '';
-    const duration = wavesurfer.getDuration();
-    if (!duration) return;
-
-    // Use the width of the waveform's internal scroll container
-    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
-    const width = waveformWrapper ? waveformWrapper.offsetWidth : timelineContainer.offsetWidth;
+    const duration = getProjectDuration();
+    const width = getTimelineWidth();
     
     // Apply the physically wide width to the internal layers, NOT the scroll-wrapper itself
     const widthStr = `${width}px`;
@@ -724,6 +848,7 @@ function renderTimelineRuler() {
     markerLayer.style.width = widthStr;
     subtitleTrack.style.width = widthStr;
     waveformContainer.style.width = widthStr;
+    backgroundTrack.style.width = widthStr;
 
     // Calculate pxPerSec to determine interval
     const pxPerSec = width / duration;
@@ -760,13 +885,10 @@ function formatTimeShort(seconds) {
 }
 
 function syncTrackScroll() {
-    const duration = wavesurfer.getDuration();
+    const duration = getProjectDuration();
     if (!duration || !wavesurfer.isPlaying()) return; // Only auto-center while playing
 
-    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
-    if (!waveformWrapper) return;
-    
-    const totalWidth = waveformWrapper.offsetWidth;
+    const totalWidth = getTimelineWidth();
     const time = wavesurfer.getCurrentTime();
     const playheadPx = (time / duration) * totalWidth;
     
@@ -790,6 +912,7 @@ function formatTime(seconds) {
 function updateTime() {
     const time = wavesurfer.getCurrentTime();
     currentTimeEl.textContent = formatTime(time);
+    totalDurationEl.textContent = formatTime(getProjectDuration());
     updatePreview(time);
 }
 
@@ -915,7 +1038,10 @@ function applySubStyle(el, sub, currentTime = 0) {
     el.style.cursor = 'move';
 
     // 8. Animation (if currentTime provided)
-    if (currentTime > 0) {
+    // IMPORTANT: Only apply CSS animations to HTML if JASSUB is NOT active.
+    // If JASSUB is active, let the WASM engine handle the visual motion. 
+    // This prevents "ghost frames" where both renderers show the word.
+    if (currentTime > 0 && !jassubActive) {
         const effect = sub.entranceEffect || 'none';
         const dur = sub.animDuration || 300;
         const elapsed = (currentTime - sub.start) * 1000;
@@ -924,6 +1050,8 @@ function applySubStyle(el, sub, currentTime = 0) {
         if (effect !== 'none' && elapsed >= 0 && elapsed <= dur + 100) {
             el.style.animation = `anim-${effect} ${dur}ms ease-out forwards`;
         }
+    } else if (jassubActive) {
+        el.style.animation = 'none';
     }
 }
 
@@ -1087,8 +1215,15 @@ function updatePreview(time) {
                 c.classList.toggle('active', c.dataset.value === activeEffect);
             });
 
+            const activeExitEffect = activeSub.exitEffect || 'none';
+            animExitChips.querySelectorAll('.chip').forEach(c => {
+                c.classList.toggle('active', c.dataset.value === activeExitEffect);
+            });
+
             animDurationInput.value = activeSub.animDuration || 300;
             animDurationSlider.value = activeSub.animDuration || 300;
+            animExitDurationInput.value = activeSub.exitDuration || 300;
+
             pulseIntensityInput.value = activeSub.pulseIntensity || 0;
             pulseIntensitySlider.value = activeSub.pulseIntensity || 0;
             animKaraokePop.checked = activeSub.karaokePop || false;
@@ -1185,16 +1320,9 @@ function updatePreview(time) {
 function renderBackgroundTrack() {
     console.log('Rendering background track. Data count:', backgrounds.length);
     backgroundTrack.innerHTML = '';
-    const duration = wavesurfer.getDuration();
-    if (!duration) {
-        console.log('WaveSurfer duration not available for BG track render');
-        return;
-    }
-
-    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
-    if (waveformWrapper) {
-        backgroundTrack.style.width = `${waveformWrapper.offsetWidth}px`;
-    }
+    const duration = getProjectDuration();
+    const timelineWidth = getTimelineWidth();
+    backgroundTrack.style.width = `${timelineWidth}px`;
 
     backgrounds.forEach((bg, index) => {
         const block = document.createElement('div');
@@ -1329,14 +1457,9 @@ function renderSubtitleTrack() {
     subtitleTrack.innerHTML = '';
     
     // Track width and container setup
-    const duration = wavesurfer.getDuration();
-    if (!duration) return;
-
-    // Set track width to match waveform
-    const waveformWrapper = wavesurfer.getWrapper().querySelector('div');
-    if (waveformWrapper) {
-        subtitleTrack.style.width = `${waveformWrapper.offsetWidth}px`;
-    }
+    const duration = getProjectDuration();
+    const timelineWidth = getTimelineWidth();
+    subtitleTrack.style.width = `${timelineWidth}px`;
 
     // Multi-Track: Determine total track count from persistent sub.track property
     const maxTrack = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.track ?? 0)) : 0;
@@ -2492,10 +2615,55 @@ clearSubtitlesBtn.addEventListener('click', () => {
     if (confirm('Clear all subtitles?')) {
         pushToHistory();
         subtitles = [];
+        currentSubPath = null;
         renderSubtitleList();
         renderSubtitleTrack();
         updatePreview(wavesurfer.getCurrentTime());
+        syncJassub();
+        updateProjectFilesUI();
         ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+// Project Tab specific clear button (aliased for convenience)
+clearSubtitlesProjBtn?.addEventListener('click', () => {
+    clearSubtitlesBtn.click();
+});
+
+clearVideoBtn?.addEventListener('click', () => {
+    if (confirm('Unload current video?')) {
+        currentVideoPath = null;
+        mainVideo.src = '';
+        mainVideo.classList.remove('visible');
+        isVideo = false;
+        initJassub(); // Re-init to blank
+        updateProjectFilesUI();
+        ipcRenderer.invoke('save-project-paths', {
+            video: null,
+            audio: currentAudioPath,
+            subtitles: currentSubPath
+        });
+        // Clear legacy lastFile to prevent resurrection on reload
+        ipcRenderer.invoke('save-last-file', null);
+    }
+});
+
+clearAudioBtn?.addEventListener('click', () => {
+    if (confirm('Unload current audio?')) {
+        currentAudioPath = null;
+        wavesurfer.empty();
+        updateProjectFilesUI();
+        ipcRenderer.invoke('save-project-paths', {
+            video: currentVideoPath,
+            audio: null,
+            subtitles: currentSubPath
+        });
+        ipcRenderer.invoke('save-last-file', null);
+        
+        // Refresh UI to use virtual duration
+        renderTimelineRuler();
+        renderSubtitleTrack();
+        renderBackgroundTrack();
     }
 });
 
@@ -2745,8 +2913,14 @@ window.addEventListener('keydown', (e) => {
     }
 
 
-    if (e.key.toLowerCase() === 's') isSKeyPressed = true;
-    if (e.key.toLowerCase() === 'r') isRKeyPressed = true;
+    if (e.key.toLowerCase() === 's' && !isSKeyPressed) {
+        isSKeyPressed = true;
+        hasUsedSKeyAction = false;
+    }
+    if (e.key.toLowerCase() === 'r' && !isRKeyPressed) {
+        isRKeyPressed = true;
+        hasUsedRKeyAction = false;
+    }
     if (e.key.toLowerCase() === 'x') isXKeyPressed = true;
     if (e.key.toLowerCase() === 'y') isYKeyPressed = true;
 
@@ -2816,8 +2990,35 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-    if (e.key.toLowerCase() === 's') isSKeyPressed = false;
-    if (e.key.toLowerCase() === 'r') isRKeyPressed = false;
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = getActivePrimarySub(time);
+
+    if (e.key.toLowerCase() === 's') {
+        // If it was just a tap (no wheel or drag action), reset scale
+        if (!hasUsedSKeyAction && activeSub) {
+            pushToHistory();
+            activeSub.scale = 1.0;
+            subScaleInput.value = 100;
+            subScaleSlider.value = 100;
+            updatePreview(time);
+            syncJassub();
+        }
+        isSKeyPressed = false;
+        hasUsedSKeyAction = false;
+    }
+    if (e.key.toLowerCase() === 'r') {
+        // If it was just a tap, reset rotation
+        if (!hasUsedRKeyAction && activeSub) {
+            pushToHistory();
+            activeSub.rotation = 0;
+            subRotationInput.value = 0;
+            subRotationSlider.value = 0;
+            updatePreview(time);
+            syncJassub();
+        }
+        isRKeyPressed = false;
+        hasUsedRKeyAction = false;
+    }
     if (e.key.toLowerCase() === 'x') isXKeyPressed = false;
     if (e.key.toLowerCase() === 'y') isYKeyPressed = false;
 });
@@ -2969,18 +3170,38 @@ function generateAssContent() {
         // Animations (Modular Engine)
         const effectType = sub.entranceEffect || 'none';
         const effectDur = sub.animDuration || 300;
-        
+        const exitType = sub.exitEffect || 'none';
+        const exitDur = sub.exitDuration || 300;
+        const totalDurMs = Math.round((sub.end - sub.start) * 1000);
+
+        // For typewriter/wipe, we need a rough character count or text width.
+        // Assuming ~15px per character as a baseline for the \clip logic.
+        const estTextWidth = (text.length * (sub.fontSize || 50) * 0.6 * subScale);
+
         const mainAnim = AnimationEngine.getEntranceTags(
             effectType, 
             effectDur, 
             assX, 
             assY, 
             playResY, 
+            baseScaleX,
+            0, 0,
+            estTextWidth
+        );
+
+        const exitAnimTags = AnimationEngine.getExitTags(
+            exitType,
+            exitDur,
+            totalDurMs,
+            assX,
+            assY,
+            playResX,
+            playResY,
             baseScaleX
         );
         
         let finalPosTag = mainAnim.finalPos;
-        let animTags = mainAnim.animTags + pulseTags;
+        let animTags = mainAnim.animTags + exitAnimTags + pulseTags;
 
         // Layer Rendering
         const isShadowEnabled = sub.shadowEnabled ?? false;
@@ -3435,6 +3656,62 @@ animEntranceChips.addEventListener('click', (e) => {
         syncJassub();
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
+});
+
+// Exit Animation Chip Listener
+animExitChips.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+
+    const value = chip.dataset.value;
+    const time = wavesurfer.getCurrentTime();
+    
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = getActivePrimarySub(time);
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (targetSubIds.length > 0) {
+        subtitles.forEach(sub => {
+            if (targetSubIds.includes(sub.id)) {
+                sub.exitEffect = value;
+            }
+        });
+        
+        // UI Sync: Highlight active chip
+        animExitChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
+        
+        updatePreview(time);
+        syncJassub();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
+});
+
+// Exit Duration input
+animExitDurationInput.addEventListener('input', (e) => {
+    const value = parseInt(e.target.value);
+    const time = wavesurfer.getCurrentTime();
+    
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = getActivePrimarySub(wavesurfer.getCurrentTime());
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (targetSubIds.length > 0) {
+        subtitles.forEach(sub => {
+            if (targetSubIds.includes(sub.id)) {
+                sub.exitDuration = value;
+            }
+        });
+        updatePreview(time);
+        syncJassub();
+    }
+});
+
+animExitDurationInput.addEventListener('change', () => {
+    ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
 // Font Chip Listener
