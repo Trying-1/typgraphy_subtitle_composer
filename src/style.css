@@ -45,7 +45,7 @@ body {
 /* Panes */
 .pane {
     padding: 6px;
-    overflow: hidden;
+    overflow: visible; /* Allow content to expand for main scroll */
 }
 
 .top-row-pane {
@@ -858,10 +858,77 @@ input[type=number]::-webkit-outer-spin-button {
 .typography-controls-sidebar .control-group, .project-tab-content .control-group {
     flex-direction: column;
     align-items: stretch;
-    background: #252525;
-    padding: 5px 8px;
+}
+
+/* Overlay Subtabs */
+.ov-subtabs-nav {
+    display: flex;
+    gap: 2px;
+    background: #111;
+    border-radius: 6px;
+    padding: 2px;
+    margin-bottom: 8px;
+    flex-shrink: 0;
+}
+
+.ov-subtab-btn {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: #888;
+    padding: 6px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
     border-radius: 4px;
-    margin-bottom: 0;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.ov-subtab-btn:hover {
+    color: #ccc;
+    background: rgba(255,255,255,0.05);
+}
+
+.ov-subtab-btn.active {
+    background: #4f46e5; /* Indigo theme for overlays */
+    color: #fff;
+}
+
+.ov-subtab-panel {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+}
+
+.ov-subtab-panel.active {
+    display: flex;
+}
+
+.props-divider {
+    border: 0;
+    border-top: 1px solid #333;
+    margin: 15px 0 10px 0;
+}
+
+.props-header {
+    font-size: 10px;
+    color: #888;
+    text-transform: uppercase;
+    display: block;
+    margin-bottom: 10px;
+}
+.overlay-list-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px;
+    background: #252525;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.2s;
 }
 
 .compact-tabs {
@@ -2279,4 +2346,400 @@ input[type=number]::-webkit-outer-spin-button {
     font-size: 12px;
     text-shadow: 0 1px 2px rgba(0,0,0,0.8);
     background: rgba(0,0,0,0.1);
+}
+
+/* Overlays */
+.overlay-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 4; /* Below subtitles (5) */
+}
+
+.overlay-instance {
+    position: absolute;
+    max-width: none;
+    max-height: none;
+    pointer-events: auto;
+    cursor: move;
+    transition: box-shadow 0.2s;
+}
+
+.overlay-instance.selected {
+    box-shadow: 0 0 0 2.5px #ffcc00, 0 0 15px rgba(255, 204, 0, 0.5);
+}
+
+.overlay-list-container {
+    min-height: 80px;
+    flex: 1; /* Expand to fill sub-tab */
+    overflow-y: auto;
+    background: #111;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+/* Library Items */
+.ov-library-item {
+    display: flex;
+    align-items: center;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 8px;
+    gap: 10px;
+    transition: all 0.2s;
+}
+
+.library-container {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+    gap: 8px;
+    padding: 8px;
+    align-content: start;
+}
+
+.ov-lib-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: #1a1a1a;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    padding: 6px;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    overflow: hidden;
+    position: relative;
+}
+
+.ov-lib-tile:hover {
+    background: #252525;
+    border-color: #333;
+    transform: translateY(-2px);
+}
+
+.ov-lib-tile.selected {
+    border-color: #4f46e5;
+    background: rgba(79, 70, 229, 0.15);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(79, 70, 229, 0.4);
+}
+
+.ov-lib-tile-img {
+    width: 60px;
+    height: 60px;
+    object-fit: contain;
+    background: #000;
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+/* Hide name class if still in HTML but logic removed it */
+.ov-lib-tile-name {
+    display: none;
+}
+
+/* Update previous list styles if needed, but grid will override */
+
+.ov-lib-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.ov-lib-add-btn, .ov-lib-del-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 4px;
+    background: #333;
+    color: #888;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    transition: all 0.2s;
+}
+
+.ov-lib-add-btn:hover {
+    background: #4f46e5;
+    color: white;
+}
+
+.ov-lib-del-btn:hover {
+    background: #ef4444;
+    color: white;
+}
+
+.overlay-list-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px;
+    background: #252525;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.2s;
+}
+
+.overlay-list-item:hover {
+    background: #2a2a2a;
+    border-color: #444;
+}
+
+.overlay-list-item.active {
+    background: #333;
+    border-color: #ffcc00;
+    box-shadow: 0 0 5px rgba(255, 204, 0, 0.3);
+}
+
+.ov-item-preview {
+    width: 32px;
+    height: 32px;
+    background: #111;
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #444;
+}
+
+.ov-item-preview img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+.ov-item-info {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ov-item-name {
+    font-size: 0.75rem;
+    color: #ccc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ov-item-time {
+    font-size: 0.65rem;
+    color: #888;
+}
+
+.ov-item-actions {
+    display: flex;
+    gap: 8px;
+    opacity: 0.3;
+    transition: opacity 0.2s;
+}
+
+.overlay-list-item:hover .ov-item-actions {
+    opacity: 1;
+}
+
+.ov-add-btn {
+    background: none;
+    border: 1px solid #4ade80;
+    color: #4ade80;
+    border-radius: 4px;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-weight: bold;
+    font-size: 14px;
+    transition: all 0.2s;
+}
+
+.ov-add-btn:hover {
+    background: #4ade80;
+    color: #000;
+}
+
+/* Overlay Timeline Track */
+.ov-track-container {
+    min-height: 40px;
+    height: auto;
+    background: rgba(30, 30, 30, 0.5);
+    border-bottom: 1px solid #333;
+    display: flex;
+    flex-direction: column;
+}
+
+.ov-track {
+    position: relative;
+    width: 100%;
+}
+
+.ov-track-row {
+    position: relative;
+    height: 40px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    box-sizing: border-box;
+}
+
+.ov-track-label {
+    position: absolute;
+    left: 0;
+    width: 30px;
+    height: 100%;
+    background: #252525;
+    border-right: 1px solid #444;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: bold;
+    color: #888;
+    z-index: 20;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.ov-track-label:hover {
+    color: #ffcc00;
+    background: #2a2a2a;
+}
+
+.ov-block {
+    position: absolute;
+    height: 34px;
+    top: 3px;
+    margin-left: 30px; /* Offset for track label */
+    background: linear-gradient(to right, #6366f1, #4f46e5); /* Indigo accent */
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
+    cursor: pointer;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    font-size: 10px;
+    color: white;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 5;
+    transition: box-shadow 0.2s, border-color 0.2s;
+}
+
+.ov-block:hover {
+    border-color: rgba(255, 255, 255, 0.4);
+    box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
+}
+
+.ov-block.active {
+    border-color: #ffcc00;
+    box-shadow: 0 0 15px rgba(255, 204, 0, 0.6);
+    z-index: 10;
+}
+
+/* Overlay Picker Styles */
+.overlay-picker-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 20px;
+    z-index: 10001;
+    pointer-events: none;
+}
+
+.overlay-picker-container {
+    pointer-events: auto;
+    width: 250px;
+    height: calc(100% - 40px);
+    background: #151515;
+    border: 1px solid #333;
+    border-radius: 12px;
+    box-shadow: 10px 0 30px rgba(0,0,0,0.5);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: fontPickerSlideInLeft 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.overlay-picker-header {
+    padding: 12px 15px;
+    border-bottom: 1px solid #333;
+    background: #222;
+}
+
+.overlay-picker-header h3 {
+    margin: 0;
+    font-size: 0.9rem;
+    color: #4f46e5;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.overlay-picker-search {
+    width: 100%;
+    background: #111;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: white;
+    font-size: 11px;
+    margin-top: 8px;
+    outline: none;
+}
+
+.overlay-picker-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 12px;
+    overflow-y: auto;
+    align-content: start;
+}
+
+.overlay-picker-tile {
+    aspect-ratio: 1;
+    background: #111;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.overlay-picker-tile:hover, .overlay-picker-tile.nav-active {
+    background: #222;
+    border-color: #4f46e5;
+    transform: scale(1.05);
+}
+
+.picker-tile-img {
+    max-width: 80%;
+    max-height: 80%;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.overlay-picker-overlay.fade-out {
+    animation: fontPickerFadeOut 0.2s forwards;
+    pointer-events: none;
 }

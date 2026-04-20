@@ -1,0 +1,600 @@
+class OverlayManager {
+    constructor() {
+        this.overlays = [];
+        this.selectedId = null;
+        this.onUpdate = null; // Callback for renderer to sync state
+        this.onSelect = null;
+        this.onDrag = null;
+        this.onDeselect = null; // New callback for clearing external selections
+        this.library = [];
+        this.currentTime = 0;
+        this.ui = {}; // Cache for property inputs
+        this._selectedListenersId = null; // Track which overlay has listeners attached
+        this.selectedLibId = null; // Track selection in the asset library
+        
+        // Auto-map local project assets
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => this.autoMapLocalAssets());
+        } else {
+            this.autoMapLocalAssets();
+        }
+    }
+
+    _ensureUICached() {
+        if (this.ui.panel) return;
+        this.ui = {
+            panel: document.getElementById('overlay-props-panel'),
+            scale: document.getElementById('overlay-scale'),
+            opacity: document.getElementById('overlay-opacity'),
+            posX: document.getElementById('overlay-pos-x'),
+            posXSlider: document.getElementById('overlay-pos-x-slider'),
+            posY: document.getElementById('overlay-pos-y'),
+            posYSlider: document.getElementById('overlay-pos-y-slider'),
+            rotation: document.getElementById('overlay-rotation'),
+            rotationSlider: document.getElementById('overlay-rotation-slider'),
+            start: document.getElementById('overlay-start'),
+            end: document.getElementById('overlay-end')
+        };
+    }
+
+    async importToLibrary() {
+        const filePaths = await ipcRenderer.invoke('open-bg-image', true); // Support multiple?
+        if (!filePaths || filePaths.length === 0) return;
+        
+        const paths = Array.isArray(filePaths) ? filePaths : [filePaths];
+
+        paths.forEach(filePath => {
+            const id = 'lib_' + Date.now() + Math.random().toString(36).substr(2, 5);
+            const name = filePath.split(/[\\/]/).pop();
+            
+            this.library.push({
+                id,
+                path: filePath,
+                name: name
+            });
+        });
+
+        this.renderLibrary();
+    }
+
+    instantiateFromLibrary(libId) {
+        const template = this.library.find(l => l.id === libId);
+        if (!template) return;
+
+        const id = 'ov_' + Date.now();
+        const newOverlay = {
+            id,
+            path: template.path,
+            name: template.name,
+            x: 50,
+            y: 50,
+            scale: 100,
+            opacity: 100,
+            rotation: 0,
+            start: this.currentTime,
+            end: this.currentTime + 1.0,
+            track: 0
+        };
+
+        this.overlays.push(newOverlay);
+        this.selectedId = id;
+        this.renderList();
+        this.renderTimeline();
+        this.renderCanvas(this.currentTime);
+        this._showProps(newOverlay);
+        
+        if (this.onSelect) this.onSelect(newOverlay);
+        if (this.onUpdate) this.onUpdate(this.overlays);
+        this._save();
+    }
+
+    removeFromLibrary(libId) {
+        this.library = this.library.filter(l => l.id !== libId);
+        this.renderLibrary();
+    }
+
+    deselect() {
+        this.selectedId = null;
+        this.renderList();
+        this.renderTimeline();
+        this.renderCanvas(this.currentTime);
+        this._hideProps();
+        if (this.onDeselect) this.onDeselect();
+        this._save();
+    }
+
+    removeOverlay(id) {
+        this.overlays = this.overlays.filter(ov => ov.id !== id);
+        if (this.selectedId === id) {
+            this.selectedId = null;
+            this._hideProps();
+        }
+        this.renderList();
+        this.renderTimeline();
+        this.renderCanvas(this.currentTime);
+        if (this.onUpdate) this.onUpdate(this.overlays);
+        this._save();
+    }
+
+    updateOverlay(id, props) {
+        const ov = this.overlays.find(o => o.id === id);
+        if (ov) {
+            Object.assign(ov, props);
+            this.renderTimeline();
+            this.renderCanvas(this.currentTime);
+            if (this.onUpdate) this.onUpdate(this.overlays);
+            this._save();
+        }
+    }
+
+    load(overlays) {
+        console.log(`[OverlayManager] Loading ${overlays ? overlays.length : 0} items from persistence`);
+        if (!overlays || !Array.isArray(overlays)) return;
+        // Harden: Filter out any null/undefined or non-object junk that might have snuck in via race conditions
+        this.overlays = overlays.filter(ov => ov && typeof ov === 'object' && ov.id);
+        console.log(`[OverlayManager] Hydrated ${this.overlays.length} sanitized overlays`);
+        
+        this.renderList();
+        this.renderTimeline();
+        this.renderCanvas(this.currentTime);
+    }
+
+    _save() {
+        if (window.ipcRenderer) {
+            // Sanitize before saving to ensure we never commit corrupted/null state
+            const sanitized = this.overlays.filter(ov => ov && typeof ov === 'object' && ov.id);
+            console.log(`[OverlayManager] Triggering save for ${sanitized.length} overlays`);
+            window.ipcRenderer.invoke('save-mg-overlays', sanitized);
+        }
+    }
+
+    async autoMapLocalAssets() {
+        try {
+            if (!window.ipcRenderer) return;
+            const files = await window.ipcRenderer.invoke('scan-overlays');
+            this.library = files.map(f => ({
+                id: f.name,
+                name: f.name,
+                path: f.path
+            }));
+            this.renderLibrary();
+        } catch (e) {
+            console.error('Auto-map failed', e);
+        }
+    }
+
+    renderLibrary() {
+        const libraryContainer = document.getElementById('overlay-library');
+        if (!libraryContainer) return;
+
+        // Sync existence of 'Add To Timeline' button based on selection
+        const addBtn = document.getElementById('add-selected-overlay-btn');
+        if (addBtn) {
+            addBtn.style.display = this.selectedLibId ? 'block' : 'none';
+        }
+
+        if (this.library.length === 0) {
+            libraryContainer.innerHTML = `<div class="help-text-mini" style="text-align:center; padding: 15px; opacity:0.5;">No assets imported.</div>`;
+            return;
+        }
+
+        libraryContainer.innerHTML = '';
+        this.library.forEach(asset => {
+            const isSelected = this.selectedLibId === asset.id;
+            const tile = document.createElement('div');
+            tile.className = `ov-lib-tile ${isSelected ? 'selected' : ''}`;
+            tile.title = asset.name; // Tooltip for full name
+            
+            tile.innerHTML = `
+                <img src="${asset.path}" class="ov-lib-tile-img">
+            `;
+
+            tile.onclick = (e) => {
+                e.stopPropagation();
+                // Toggle selection
+                this.selectedLibId = isSelected ? null : asset.id;
+                this.renderLibrary();
+            };
+
+            // Double click to add immediately
+            tile.ondblclick = (e) => {
+                e.stopPropagation();
+                this.selectedLibId = asset.id;
+                this.addSelectedToTimeline();
+            };
+
+            libraryContainer.appendChild(tile);
+        });
+    }
+
+    addSelectedToTimeline() {
+        if (!this.selectedLibId) return;
+        this.instantiateFromLibrary(this.selectedLibId);
+    }
+
+    renderList() {
+        const list = document.getElementById('overlay-timeline-list');
+        if (!list) return;
+
+        if (this.overlays.length === 0) {
+            list.innerHTML = `<div class="help-text-mini" style="text-align:center; padding: 15px; opacity:0.5;">Empty timeline.</div>`;
+            return;
+        }
+
+        list.innerHTML = '';
+        this.overlays.forEach(ov => {
+            const item = document.createElement('div');
+            item.className = `overlay-list-item ${ov.id === this.selectedId ? 'active' : ''}`;
+            
+            const timeStr = `${ov.start.toFixed(1)}s - ${ov.end.toFixed(1)}s`;
+            
+            item.innerHTML = `
+                <div class="ov-item-preview"><img src="${ov.path}"></div>
+                <div class="ov-item-info">
+                   <div class="ov-item-name">${ov.name}</div>
+                   <div class="ov-item-time">${timeStr}</div>
+                </div>
+                <div class="ov-item-actions">
+                    <button class="ov-delete-btn" title="Remove instance">×</button>
+                </div>
+            `;
+
+            item.addEventListener('click', (e) => {
+                const isDelete = e.target.classList.contains('ov-delete-btn');
+                const isAdd = e.target.classList.contains('ov-add-btn');
+
+                if (isDelete) {
+                    this.removeOverlay(ov.id);
+                } else {
+                    this.selectedId = ov.id;
+                    this.renderList();
+                    this.renderTimeline();
+                    this._showProps(ov);
+                    
+                    // Sync playhead like subtitles
+                    if (window.wavesurfer) {
+                        window.wavesurfer.setTime(ov.start);
+                        if (window.mainVideo) window.mainVideo.currentTime = ov.start;
+                    }
+                }
+            });
+
+            list.appendChild(item);
+        });
+    }
+
+    renderTimeline() {
+        const track = document.getElementById('overlay-track');
+        if (!track) return;
+
+        // Sync track width with main timeline
+        const duration = (window.getProjectDuration && window.getProjectDuration()) || (window.wavesurfer && window.wavesurfer.getDuration()) || 0;
+        const timelineWidth = (window.getTimelineWidth && window.getTimelineWidth()) || 0;
+        if (timelineWidth > 0) track.style.width = `${timelineWidth}px`;
+
+        track.innerHTML = '';
+        if (duration <= 0) return;
+
+        const rowHeight = 40;
+        const maxOverlayTrack = this.overlays.length > 0 ? Math.max(...this.overlays.map(ov => ov.track || 0)) : 0;
+        const totalTracks = Math.max(2, maxOverlayTrack + 1);
+
+        // Render Track Rows & Labels
+        for (let t = 0; t < totalTracks; t++) {
+            const label = document.createElement('div');
+            label.className = 'ov-track-label';
+            label.textContent = `O${t + 1}`;
+            label.style.top = `${t * rowHeight}px`;
+            track.appendChild(label);
+
+            const row = document.createElement('div');
+            row.className = 'ov-track-row';
+            track.appendChild(row);
+        }
+
+        this.overlays.forEach(ov => {
+            const block = document.createElement('div');
+            block.className = `ov-block ${ov.id === this.selectedId ? 'active' : ''}`;
+            
+            const trackIndex = ov.track || 0;
+            const left = (ov.start / duration) * 100;
+            const width = ((ov.end - ov.start) / duration) * 100;
+            
+            block.style.left = `${left}%`;
+            block.style.width = `${width}%`;
+            block.style.top = `${trackIndex * rowHeight + 3}px`;
+            block.textContent = ov.name;
+            block.title = `${ov.name} (${ov.start.toFixed(2)}s - ${ov.end.toFixed(2)}s)`;
+
+            // Handles
+            const leftHandle = document.createElement('div');
+            leftHandle.className = 'resize-handle handle-left';
+            const rightHandle = document.createElement('div');
+            rightHandle.className = 'resize-handle handle-right';
+            block.appendChild(leftHandle);
+            block.appendChild(rightHandle);
+
+            // Interaction State
+            let isDragging = false;
+            let isResizing = false;
+            let handleType = null;
+            let startX = 0;
+            let startY = 0;
+            let startStart = 0;
+            let startEnd = 0;
+            let startTrack = 0;
+
+            const onMouseDown = (e) => {
+                e.stopPropagation();
+                this.selectedId = ov.id;
+                this.renderList();
+                this._showProps(ov);
+                
+                // Switch to Overlay tab
+                const overlayTabBtn = document.querySelector('button[data-tab="overlay-tab"]');
+                if (overlayTabBtn) overlayTabBtn.click();
+
+                // Sync playhead like subtitles
+                if (window.wavesurfer) {
+                    window.wavesurfer.setTime(ov.start);
+                    if (window.mainVideo) window.mainVideo.currentTime = ov.start;
+                }
+
+                startX = e.clientX;
+                startY = e.clientY;
+                startStart = ov.start;
+                startEnd = ov.end;
+                startTrack = ov.track || 0;
+
+                if (e.target.classList.contains('resize-handle')) {
+                    isResizing = true;
+                    handleType = e.target.classList.contains('handle-left') ? 'left' : 'right';
+                } else {
+                    isDragging = true;
+                }
+
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+            };
+
+            const onMouseMove = (e) => {
+                if (!isDragging && !isResizing) return;
+
+                const deltaX = e.clientX - startX;
+                const deltaY = e.clientY - startY;
+                const trackWidth = track.offsetWidth - 30; // 30 is the label offset
+                const deltaT = (deltaX / trackWidth) * duration;
+
+                if (isDragging) {
+                    let newStart = startStart + deltaT;
+                    let newEnd = startEnd + deltaT;
+                    
+                    // Constraints
+                    if (newStart < 0) {
+                        newEnd -= newStart;
+                        newStart = 0;
+                    }
+                    if (newEnd > duration) {
+                        newStart -= (newEnd - duration);
+                        newEnd = duration;
+                    }
+
+                    ov.start = newStart;
+                    ov.end = newEnd;
+
+                    // Vertical Track Dragging
+                    const trackDelta = Math.round(deltaY / rowHeight);
+                    let newTrack = startTrack + trackDelta;
+                    ov.track = Math.max(0, newTrack);
+                } else if (isResizing) {
+                    if (handleType === 'left') {
+                        let newStart = Math.min(startStart + deltaT, ov.end - 0.1);
+                        ov.start = Math.max(0, newStart);
+                    } else {
+                        let newEnd = Math.max(startEnd + deltaT, ov.start + 0.1);
+                        ov.end = Math.min(duration, newEnd);
+                    }
+                }
+
+                // Visual Update (Fast)
+                const newLeft = (ov.start / duration) * 100;
+                const newWidth = ((ov.end - ov.start) / duration) * 100;
+                block.style.left = `${newLeft}%`;
+                block.style.width = `${newWidth}%`;
+                block.title = `${ov.name} (${ov.start.toFixed(2)}s - ${ov.end.toFixed(2)}s)`;
+                
+                this.renderCanvas(this.currentTime);
+                this._showProps(ov);
+            };
+
+            const onMouseUp = () => {
+                isDragging = false;
+                isResizing = false;
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+                this.renderList();
+                this.renderTimeline(); // Full sync
+                if (this.onUpdate) this.onUpdate(this.overlays);
+            };
+
+            block.addEventListener('mousedown', onMouseDown);
+            track.appendChild(block);
+        });
+
+        // Click track background to deselect
+        track.onmousedown = (e) => {
+            if (e.target === track) {
+                this.deselect();
+            }
+        };
+    }
+
+    renderCanvas(currentTime) {
+        this.currentTime = currentTime;
+        const layer = document.getElementById('overlay-layer');
+        if (!layer) return;
+        
+        // Also sync timeline if we aren't already (e.g. on playback)
+        // But maybe too heavy to do every frame? Let's keep it manual or on selection change.
+        // Actually, for temporal visibility, canvas is enough. Timeline only changes on add/remove/edit.
+
+        layer.innerHTML = '';
+        
+        // Click canvas background to deselect
+        layer.onmousedown = (e) => {
+            if (e.target === layer) {
+                this.deselect();
+            }
+        };
+// ... (rest of renderCanvas)
+        // Sort by track descending to ensure higher UI tracks (O1) are rendered last (on top)
+        const sortedOverlays = [...this.overlays].sort((a,b) => (b.track || 0) - (a.track || 0));
+        sortedOverlays.forEach(ov => {
+            // Temporal Filter
+            if (currentTime < ov.start || currentTime > ov.end) return;
+
+            const img = document.createElement('img');
+            img.src = ov.path;
+            img.className = 'overlay-instance';
+            img.dataset.id = ov.id;
+            
+            // Apply properties
+            img.style.left = `${ov.x}%`;
+            img.style.top = `${ov.y}%`;
+            img.style.transform = `translate(-50%, -50%) scale(${ov.scale / 100}) rotate(${ov.rotation}deg)`;
+            img.style.opacity = ov.opacity / 100;
+            
+            if (ov.id === this.selectedId) {
+                img.classList.add('selected');
+            }
+
+            // Canvas Dragging (X/Y)
+            let isDraggingXY = false;
+            let startMouseX, startMouseY, startX, startY;
+
+            img.onmousedown = (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                this.selectedId = ov.id;
+                this.renderList();
+                this.renderTimeline();
+                this._showProps(ov);
+                if (this.onSelect) this.onSelect(ov);
+                
+                isDraggingXY = true;
+                const layerRect = layer.getBoundingClientRect();
+
+                let rafId = null;
+
+                const onMouseMoveXY = (ev) => {
+                    if (!isDraggingXY) return;
+                    
+                    // Absolute positioning: cursor follows center
+                    const targetX = ((ev.clientX - layerRect.left) / layerRect.width) * 100;
+                    const targetY = ((ev.clientY - layerRect.top) / layerRect.height) * 100;
+                    
+                    ov.x = Math.max(0, Math.min(100, targetX));
+                    ov.y = Math.max(0, Math.min(100, targetY));
+                    
+                    // Direct Visual Update (Highest Priority)
+                    if (rafId) cancelAnimationFrame(rafId);
+                    rafId = requestAnimationFrame(() => {
+                        img.style.left = `${ov.x}%`;
+                        img.style.top = `${ov.y}%`;
+                        this._showProps(ov, true); // True = skip listener re-binding
+                        if (this.onDrag) this.onDrag(ov);
+                    });
+                };
+
+                const onMouseUpXY = () => {
+                    isDraggingXY = false;
+                    if (rafId) cancelAnimationFrame(rafId);
+                    document.removeEventListener('mousemove', onMouseMoveXY);
+                    document.removeEventListener('mouseup', onMouseUpXY);
+                    if (this.onUpdate) this.onUpdate(this.overlays);
+                };
+
+                document.addEventListener('mousemove', onMouseMoveXY);
+                document.addEventListener('mouseup', onMouseUpXY);
+            };
+
+            layer.appendChild(img);
+        });
+    }
+
+    _showProps(ov, skipListeners = false) {
+        this._ensureUICached();
+        if (!this.ui.panel) return;
+        this.ui.panel.style.display = 'block';
+
+        // Update Values
+        if (this.ui.scale) this.ui.scale.value = ov.scale;
+        if (this.ui.opacity) this.ui.opacity.value = ov.opacity;
+        if (this.ui.posX) this.ui.posX.value = (ov.x || 50).toFixed(1);
+        if (this.ui.posXSlider) this.ui.posXSlider.value = Math.round(ov.x || 50);
+        if (this.ui.posY) this.ui.posY.value = (ov.y || 50).toFixed(1);
+        if (this.ui.posYSlider) this.ui.posYSlider.value = Math.round(ov.y || 50);
+        if (this.ui.rotation) this.ui.rotation.value = Math.round(ov.rotation || 0);
+        if (this.ui.rotationSlider) this.ui.rotationSlider.value = Math.round(ov.rotation || 0);
+        if (this.ui.start) this.ui.start.value = ov.start.toFixed(2);
+        if (this.ui.end) this.ui.end.value = ov.end.toFixed(2);
+
+        if (skipListeners) return;
+        if (this._selectedListenersId === ov.id) return; // Already bound
+
+        // Binding Listeners (Only when selection changes)
+        this._selectedListenersId = ov.id;
+
+        if (this.ui.scale) this.ui.scale.oninput = (e) => this.updateOverlay(ov.id, { scale: parseInt(e.target.value) || 100 });
+        if (this.ui.opacity) this.ui.opacity.oninput = (e) => this.updateOverlay(ov.id, { opacity: parseInt(e.target.value) || 100 });
+        
+        if (this.ui.posX) this.ui.posX.oninput = (e) => {
+            const val = parseFloat(e.target.value) || 0;
+            this.updateOverlay(ov.id, { x: val });
+            if (this.ui.posXSlider) this.ui.posXSlider.value = Math.round(val);
+        };
+        if (this.ui.posXSlider) this.ui.posXSlider.oninput = (e) => {
+            const val = parseFloat(e.target.value);
+            this.updateOverlay(ov.id, { x: val });
+            if (this.ui.posX) this.ui.posX.value = val.toFixed(1);
+        };
+
+        if (this.ui.posY) this.ui.posY.oninput = (e) => {
+            const val = parseFloat(e.target.value) || 0;
+            this.updateOverlay(ov.id, { y: val });
+            if (this.ui.posYSlider) this.ui.posYSlider.value = Math.round(val);
+        };
+        if (this.ui.posYSlider) this.ui.posYSlider.oninput = (e) => {
+            const val = parseFloat(e.target.value);
+            this.updateOverlay(ov.id, { y: val });
+            if (this.ui.posY) this.ui.posY.value = val.toFixed(1);
+        };
+
+        if (this.ui.rotation) this.ui.rotation.oninput = (e) => {
+            const val = parseInt(e.target.value) || 0;
+            this.updateOverlay(ov.id, { rotation: val });
+            if (this.ui.rotationSlider) this.ui.rotationSlider.value = val;
+        };
+        if (this.ui.rotationSlider) this.ui.rotationSlider.oninput = (e) => {
+            const val = parseInt(e.target.value);
+            this.updateOverlay(ov.id, { rotation: val });
+            if (this.ui.rotation) this.ui.rotation.value = val;
+        };
+
+        if (this.ui.start) this.ui.start.oninput = (e) => {
+             this.updateOverlay(ov.id, { start: parseFloat(e.target.value) || 0 });
+             this.renderList();
+        };
+        if (this.ui.end) this.ui.end.oninput = (e) => {
+             this.updateOverlay(ov.id, { end: parseFloat(e.target.value) || 0 });
+             this.renderList();
+        };
+    }
+
+    _hideProps() {
+        const panel = document.getElementById('overlay-props-panel');
+        if (panel) panel.style.display = 'none';
+    }
+}
+
+window.OverlayManager = new OverlayManager();

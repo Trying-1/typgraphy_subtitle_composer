@@ -1,4 +1,5 @@
 const { ipcRenderer } = require('electron');
+window.ipcRenderer = ipcRenderer;
 const fs = require('fs');
 const path = require('path');
 const WaveSurfer = require('wavesurfer.js');
@@ -60,6 +61,8 @@ let isXKeyPressed = false;
 let isYKeyPressed = false;
 let hasUsedSKeyAction = false;
 let hasUsedRKeyAction = false;
+let hasUsedXKeyAction = false;
+let hasUsedYKeyAction = false;
 let audioEnvelope = null; // Decoded pcm data for reactivity
 const pulseIntensitySlider = document.getElementById('pulse-intensity-slider');
 const pulseIntensityInput = document.getElementById('pulse-intensity');
@@ -273,6 +276,8 @@ function getTimelineWidth() {
     const minPxPerSec = Number(zoomSlider.value);
     return Math.max(timelineContainer.offsetWidth, duration * minPxPerSec);
 }
+window.getProjectDuration = getProjectDuration;
+window.getTimelineWidth = getTimelineWidth;
 const fontSelector = { value: 'Arial', addEventListener: () => {} }; 
 const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
 const clearSubtitlesBtn = document.getElementById('clear-subtitles-btn');
@@ -656,6 +661,24 @@ previewViewport.addEventListener('wheel', (e) => {
         // S + Wheel = Scaling
         e.preventDefault();
         const time = wavesurfer.getCurrentTime();
+        
+        // Priority: Selected Overlay
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+            if (ov) {
+                hasUsedSKeyAction = true;
+                const delta = e.deltaY > 0 ? 0.95 : 1.05;
+                const newScale = Math.max(1, Math.min(1000, (ov.scale || 100) * delta));
+                window.OverlayManager.updateOverlay(ov.id, { scale: Math.round(newScale) });
+                
+                // Sync UI
+                const overlayScaleInput = document.getElementById('overlay-scale');
+                if (overlayScaleInput) overlayScaleInput.value = Math.round(newScale);
+                return;
+            }
+        }
+
+        // Fallback: Active Subtitle
         const activeSub = getActivePrimarySub(time);
         if (activeSub) {
             hasUsedSKeyAction = true;
@@ -675,6 +698,26 @@ previewViewport.addEventListener('wheel', (e) => {
         // R + Wheel = Rotation
         e.preventDefault();
         const time = wavesurfer.getCurrentTime();
+
+        // Priority: Selected Overlay
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+            if (ov) {
+                hasUsedRKeyAction = true;
+                const delta = e.deltaY > 0 ? 5 : -5;
+                let newRot = (ov.rotation || 0) + delta;
+                if (newRot > 180) newRot -= 360;
+                if (newRot < -180) newRot += 360;
+                window.OverlayManager.updateOverlay(ov.id, { rotation: Math.round(newRot) });
+                
+                // Sync UI (Assuming we added rotation if it exists, if not we add it)
+                const overlayRotInput = document.getElementById('overlay-rotation');
+                if (overlayRotInput) overlayRotInput.value = Math.round(newRot);
+                return;
+            }
+        }
+
+        // Fallback: Active Subtitle
         const activeSub = getActivePrimarySub(time);
         if (activeSub) {
             hasUsedRKeyAction = true;
@@ -692,6 +735,74 @@ previewViewport.addEventListener('wheel', (e) => {
             
             updatePreview(time);
             syncJassub();
+        }
+    } else if (isXKeyPressed) {
+        // X + Wheel = Horizontal Positioning
+        e.preventDefault();
+        const time = wavesurfer.getCurrentTime();
+        const delta = e.deltaY > 0 ? -2.5 : 2.5;
+
+        // Priority: Selected Overlay
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+            if (ov) {
+                hasUsedXKeyAction = true;
+                const newX = Math.max(0, Math.min(100, (ov.x || 50) + delta));
+                window.OverlayManager.updateOverlay(ov.id, { x: newX });
+                
+                // Sync Overlay UI
+                const ovXInput = document.getElementById('overlay-pos-x');
+                const ovXSlider = document.getElementById('overlay-pos-x-slider');
+                if (ovXInput) ovXInput.value = newX.toFixed(1);
+                if (ovXSlider) ovXSlider.value = Math.round(newX);
+                return;
+            }
+        }
+
+        // Fallback: Active Subtitle
+        const activeSub = getSidebarTargetSub(time);
+        if (activeSub) {
+            hasUsedXKeyAction = true;
+            activeSub.x = Math.max(0, Math.min(1.0, (activeSub.x || 0.5) + (delta / 100)));
+            updatePreview(time);
+            syncJassub();
+            // Sync UI
+            subPosXInput.value = (activeSub.x * 100).toFixed(1);
+            subPosXSlider.value = Math.round(activeSub.x * 100);
+        }
+    } else if (isYKeyPressed) {
+        // Y + Wheel = Vertical Positioning
+        e.preventDefault();
+        const time = wavesurfer.getCurrentTime();
+        const delta = e.deltaY > 0 ? -2.5 : 2.5;
+
+        // Priority: Selected Overlay
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+            if (ov) {
+                hasUsedYKeyAction = true;
+                const newY = Math.max(0, Math.min(100, (ov.y || 50) + delta));
+                window.OverlayManager.updateOverlay(ov.id, { y: newY });
+                
+                // Sync Overlay UI
+                const ovYInput = document.getElementById('overlay-pos-y');
+                const ovYSlider = document.getElementById('overlay-pos-y-slider');
+                if (ovYInput) ovYInput.value = newY.toFixed(1);
+                if (ovYSlider) ovYSlider.value = Math.round(newY);
+                return;
+            }
+        }
+
+        // Fallback: Active Subtitle
+        const activeSub = getSidebarTargetSub(time);
+        if (activeSub) {
+            hasUsedYKeyAction = true;
+            activeSub.y = Math.max(0, Math.min(1.0, (activeSub.y || 0.5) + (delta / 100)));
+            updatePreview(time);
+            syncJassub();
+            // Sync UI
+            subPosYInput.value = (activeSub.y * 100).toFixed(1);
+            subPosYSlider.value = Math.round(activeSub.y * 100);
         }
     }
 }, { passive: false });
@@ -730,6 +841,7 @@ function initWavesurfer() {
         fillParent: false,
         minPxPerSec: Number(zoomSlider.value)
     });
+    window.wavesurfer = wavesurfer;
 
     wavesurfer.on('timeupdate', (time) => {
         updateTime();
@@ -757,6 +869,7 @@ function initWavesurfer() {
         totalDurationEl.textContent = formatTime(wavesurfer.getDuration());
         renderSubtitleTrack();
         renderBackgroundTrack();
+        if (window.OverlayManager) window.OverlayManager.renderTimeline();
         renderMarkers();
         renderTimelineRuler();
         extractAudioEnvelope();
@@ -783,6 +896,7 @@ function initWavesurfer() {
     wavesurfer.on('zoom', () => {
         renderSubtitleTrack();
         renderBackgroundTrack();
+        if (window.OverlayManager) window.OverlayManager.renderTimeline();
         renderMarkers();
         renderTimelineRuler();
     });
@@ -1077,6 +1191,7 @@ function applySubStyle(el, sub, currentTime = 0) {
 }
 
 function updatePreview(time) {
+    if (window.OverlayManager) window.OverlayManager.renderCanvas(time);
     // Multi-Track Interaction Layer: Still needed for dragging/selection
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
     const primarySub = getActivePrimarySub(time);
@@ -1107,6 +1222,7 @@ function updatePreview(time) {
                 }
             } else {
                 selectedSubtitleIds = [sub.id];
+                if (window.OverlayManager) window.OverlayManager.deselect();
             }
             renderSubtitleTrack();
             updatePreview(wavesurfer.getCurrentTime());
@@ -1196,7 +1312,11 @@ function updatePreview(time) {
             bgPosControls.classList.add('hidden');
         }
 
-        if (document.activeElement !== subSizeInput && 
+        // ⚡ UI SYNC: Only sync Design Tab sliders if we have an EXPLICIT manual selection
+        const isEditingSub = selectedSubtitleIds.length > 0;
+        
+        if (isEditingSub && activeSub && 
+            document.activeElement !== subSizeInput && 
             document.activeElement !== subSizeSlider &&
             !isDraggingColor) { 
             
@@ -1243,8 +1363,7 @@ function updatePreview(time) {
 
             animDurationInput.value = activeSub.animDuration || 300;
             animDurationSlider.value = activeSub.animDuration || 300;
-            animExitDurationInput.value = activeSub.exitDuration || 300;
-
+            
             pulseIntensityInput.value = activeSub.pulseIntensity || 0;
             pulseIntensitySlider.value = activeSub.pulseIntensity || 0;
             animKaraokePop.checked = activeSub.karaokePop || false;
@@ -1388,6 +1507,7 @@ function renderBackgroundTrack() {
         block.onmousedown = (e) => {
             selectedBackgroundId = bg.id;
             selectedSubtitleIds = []; // Deselect subtitles when selecting backgrounds
+            if (window.OverlayManager) window.OverlayManager.deselect();
             renderSubtitleList(); 
             renderBackgroundTrack();
             
@@ -2532,7 +2652,7 @@ loadBgImageBtn.addEventListener('click', async () => {
 });
 
 // Deselection Listener: Click outside blocks to clear
-[timelineContainer, subtitleTrack, backgroundTrack].forEach(container => {
+[timelineContainer, subtitleTrack, backgroundTrack, document.getElementById('overlay-track')].forEach(container => {
     if (!container) return;
     container.addEventListener('mousedown', (e) => {
         // ONLY clear if we click the track background directly, or the gutter labels
@@ -2545,6 +2665,7 @@ loadBgImageBtn.addEventListener('click', async () => {
         if (e.button === 0) {
             selectedSubtitleIds = [];
             selectedBackgroundId = null;
+            if (window.OverlayManager) window.OverlayManager.deselect();
             renderSubtitleTrack();
             renderSubtitleList();
             updatePreview(wavesurfer.getCurrentTime());
@@ -2699,6 +2820,7 @@ clearAudioBtn?.addEventListener('click', () => {
         renderTimelineRuler();
         renderSubtitleTrack();
         renderBackgroundTrack();
+        if (window.OverlayManager) window.OverlayManager.renderTimeline();
     }
 });
 
@@ -2711,6 +2833,7 @@ zoomSlider.addEventListener('input', (e) => {
     // Explicitly update all width-dependent components
     renderTimelineRuler();
     renderSubtitleTrack();
+    if (window.OverlayManager) window.OverlayManager.renderTimeline();
     syncTrackScroll(); // Keep markers in sync
 });
 
@@ -2774,6 +2897,12 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
         const section = btn.closest('.sidebar-tabs');
         section.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
         section.querySelector(`#${target}`).classList.add('active');
+
+        // Sync Overlay Library/List when tab is opened
+        if (target === 'overlay-tab' && window.OverlayManager) {
+            window.OverlayManager.renderLibrary();
+            window.OverlayManager.renderList();
+        }
     });
 });
 
@@ -2788,6 +2917,17 @@ document.querySelectorAll('.design-subtab-btn').forEach(btn => {
     });
 });
 
+// Overlay Subtab Switching (Library / Timeline)
+document.querySelectorAll('.ov-subtab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const target = btn.dataset.ovTab;
+        document.querySelectorAll('.ov-subtab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.ov-subtab-panel').forEach(p => p.classList.remove('active'));
+        document.getElementById(target).classList.add('active');
+    });
+});
+
 clearMarkersBtn.addEventListener('click', () => {
     if (confirm('Are you sure you want to clear all markers?')) {
         clearMarkers();
@@ -2797,10 +2937,68 @@ clearMarkersBtn.addEventListener('click', () => {
 function renderProjectAssets() {
     if (!assetsList) {
         console.error('assetsList (assets-list) element not found!');
-        return;
     }
     console.log('Rendering project assets. Current count:', projectAssets.length);
     assetsList.innerHTML = '';
+    
+    // Initialize Overlay Manager listener
+    const importOverlayBtn = document.getElementById('import-overlay-btn');
+    if (importOverlayBtn) {
+        importOverlayBtn.onclick = async () => {
+            await window.OverlayManager.importToLibrary();
+            const libBtn = document.querySelector('.ov-subtab-btn[data-ov-tab="ov-lib-panel"]');
+            if (libBtn) libBtn.click();
+        };
+    }
+
+    const addSelectedBtn = document.getElementById('add-selected-overlay-btn');
+    if (addSelectedBtn) {
+        addSelectedBtn.onclick = () => {
+            if (window.OverlayManager) window.OverlayManager.addSelectedToTimeline();
+        };
+    }
+    
+    if (window.OverlayManager) {
+        // Link selection events
+        window.OverlayManager.onSelect = (ov) => {
+            if (!ov) return;
+
+            // Auto-switch to Overlay Timeline sub-tab to show properties
+            const timelineSubTabBtn = document.querySelector('.ov-subtab-btn[data-ov-tab="ov-timeline-panel"]');
+            if (timelineSubTabBtn && !timelineSubTabBtn.classList.contains('active')) {
+                timelineSubTabBtn.click();
+            }
+
+            // Deselect subtitles to avoid confusion
+            selectedSubtitleIds = [];
+            renderSubtitleList();
+            renderSubtitleTrack();
+            
+            // Sync Design Tab sliders to this overlay
+            subScaleSlider.value = ov.scale;
+            subScaleInput.value = ov.scale;
+            subRotationSlider.value = ov.rotation || 0;
+            subRotationInput.value = ov.rotation || 0;
+            subPosXSlider.value = ov.x;
+            subPosXInput.value = ov.x.toFixed(1);
+            subPosYSlider.value = ov.y;
+            subPosYInput.value = ov.y.toFixed(1);
+        };
+
+        window.OverlayManager.onDrag = (ov) => {
+            if (!ov) return;
+            subPosXSlider.value = ov.x;
+            subPosXInput.value = ov.x.toFixed(1);
+            subPosYSlider.value = ov.y;
+            subPosYInput.value = ov.y.toFixed(1);
+        };
+
+        window.OverlayManager.onDeselect = () => {
+            selectedSubtitleIds = [];
+            renderSubtitleList();
+            renderSubtitleTrack();
+        };
+    }
     
     projectAssets.forEach(path => {
         const div = document.createElement('div');
@@ -2992,6 +3190,23 @@ window.addEventListener('keydown', (e) => {
         }
         return;
     }
+
+    // O = Overlay Quick Picker (Quick Add)
+    if (e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        if (window.OverlayPicker && window.OverlayManager) {
+            window.OverlayPicker.show(window.OverlayManager.library, (assetId) => {
+                window.OverlayManager.instantiateFromLibrary(assetId);
+                
+                // Switch to Overlay Timeline view to show properties
+                const timelineSubTabBtn = document.querySelector('.ov-subtab-btn[data-ov-tab="ov-timeline-panel"]');
+                if (timelineSubTabBtn && !timelineSubTabBtn.classList.contains('active')) {
+                    timelineSubTabBtn.click();
+                }
+            });
+        }
+        return;
+    }
     if (e.ctrlKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const time = wavesurfer.getCurrentTime();
@@ -3037,7 +3252,9 @@ window.addEventListener('keydown', (e) => {
 
     // NEW: Backspace/Delete to Remove Selected Segments
     if ((e.key === 'Backspace' || e.key === 'Delete') && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
-        if (selectedSubtitleIds.length > 0 || selectedBackgroundId) {
+        const hasOverlaySelected = window.OverlayManager && window.OverlayManager.selectedId;
+        
+        if (selectedSubtitleIds.length > 0 || selectedBackgroundId || hasOverlaySelected) {
             e.preventDefault();
             pushToHistory(); // Save before deletion
             
@@ -3057,9 +3274,14 @@ window.addEventListener('keydown', (e) => {
                 renderBackgroundTrack();
                 ipcRenderer.invoke('save-backgrounds', backgrounds);
             }
+
+            // 3. Handle Overlays
+            if (hasOverlaySelected) {
+                window.OverlayManager.removeOverlay(window.OverlayManager.selectedId);
+            }
             
             updatePreview(wavesurfer.getCurrentTime());
-            // Close props panel since nothing is selected
+            // Close props panel since selection is cleared
             subPropsPanel.classList.remove('visible');
         }
         return;
@@ -3074,8 +3296,14 @@ window.addEventListener('keydown', (e) => {
         isRKeyPressed = true;
         hasUsedRKeyAction = false;
     }
-    if (e.key.toLowerCase() === 'x') isXKeyPressed = true;
-    if (e.key.toLowerCase() === 'y') isYKeyPressed = true;
+    if (e.key.toLowerCase() === 'x' && !isXKeyPressed) {
+        isXKeyPressed = true;
+        hasUsedXKeyAction = false;
+    }
+    if (e.key.toLowerCase() === 'y' && !isYKeyPressed) {
+        isYKeyPressed = true;
+        hasUsedYKeyAction = false;
+    }
 
     if (e.altKey && e.key.toLowerCase() === 's') {
         // Start mark with Alt+S
@@ -3148,32 +3376,65 @@ window.addEventListener('keyup', (e) => {
 
     if (e.key.toLowerCase() === 's') {
         // If it was just a tap (no wheel or drag action), reset scale
-        if (!hasUsedSKeyAction && activeSub) {
-            pushToHistory();
-            activeSub.scale = 1.0;
-            subScaleInput.value = 100;
-            subScaleSlider.value = 100;
-            updatePreview(time);
-            syncJassub();
+        if (!hasUsedSKeyAction) {
+            // Priority: Selected Overlay
+            if (window.OverlayManager && window.OverlayManager.selectedId) {
+                window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { scale: 100 });
+                const ovScaleInput = document.getElementById('overlay-scale');
+                if (ovScaleInput) ovScaleInput.value = 100;
+            } else if (activeSub) {
+                // Fallback: Active Subtitle
+                pushToHistory();
+                activeSub.scale = 1.0;
+                subScaleInput.value = 100;
+                subScaleSlider.value = 100;
+                updatePreview(time);
+                syncJassub();
+            }
         }
         isSKeyPressed = false;
         hasUsedSKeyAction = false;
     }
     if (e.key.toLowerCase() === 'r') {
         // If it was just a tap, reset rotation
-        if (!hasUsedRKeyAction && activeSub) {
-            pushToHistory();
-            activeSub.rotation = 0;
-            subRotationInput.value = 0;
-            subRotationSlider.value = 0;
-            updatePreview(time);
-            syncJassub();
+        if (!hasUsedRKeyAction) {
+            // Priority: Selected Overlay
+            if (window.OverlayManager && window.OverlayManager.selectedId) {
+                window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { rotation: 0 });
+                const ovRotInput = document.getElementById('overlay-rotation');
+                if (ovRotInput) ovRotInput.value = 0;
+            } else if (activeSub) {
+                // Fallback: Active Subtitle
+                pushToHistory();
+                activeSub.rotation = 0;
+                subRotationInput.value = 0;
+                subRotationSlider.value = 0;
+                updatePreview(time);
+                syncJassub();
+            }
         }
         isRKeyPressed = false;
         hasUsedRKeyAction = false;
     }
-    if (e.key.toLowerCase() === 'x') isXKeyPressed = false;
-    if (e.key.toLowerCase() === 'y') isYKeyPressed = false;
+    if (e.key.toLowerCase() === 'x') {
+        // Tap to Reset X
+        if (!hasUsedXKeyAction) {
+            // Overlay reset logic is already in existing buttons, but we add key support here
+            const resetBtn = document.getElementById('reset-pos-x-btn');
+            if (resetBtn) resetBtn.click();
+        }
+        isXKeyPressed = false;
+        hasUsedXKeyAction = false;
+    }
+    if (e.key.toLowerCase() === 'y') {
+        // Tap to Reset Y
+        if (!hasUsedYKeyAction) {
+            const resetBtn = document.getElementById('reset-pos-y-btn');
+            if (resetBtn) resetBtn.click();
+        }
+        isYKeyPressed = false;
+        hasUsedYKeyAction = false;
+    }
 });
 
 // Export Logic
@@ -3427,6 +3688,11 @@ exportAssBtn.addEventListener('click', async () => {
 
 exportVideoBtn.addEventListener('click', async () => {
     const assContent = generateAssContent();
+    const ratioVal = aspectRatioSelector.value;
+    let targetW = 1920, targetH = 1080;
+    if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
+    else if (ratioVal === '1/1') { targetW = 1080; targetH = 1080; }
+    else if (ratioVal === '4/5') { targetW = 1080; targetH = 1350; }
     
     exportVideoBtn.disabled = true;
     exportVideoBtn.textContent = 'Rendering...';
@@ -3443,9 +3709,10 @@ exportVideoBtn.addEventListener('click', async () => {
         const result = await ipcRenderer.invoke('export-video', { 
             assContent, 
             mediaPath: currentMediaPath,
-            targetW: 1080, targetH: 1920, // Example default if needed, or pass selected
+            targetW, targetH,
             canvasColor: globalCanvasColor,
-            backgrounds: backgrounds
+            backgrounds: backgrounds,
+            overlays: window.OverlayManager ? window.OverlayManager.overlays : []
         });
         
         if (result.success) {
@@ -3634,11 +3901,8 @@ colorPicker.on('input:start', () => { isDraggingColor = true; });
 colorPicker.on('color:change', (color) => {
     const time = wavesurfer.getCurrentTime();
     const hex = color.hex8String;
+    // Strict: Only if manually selected
     let targetSubIds = selectedSubtitleIds;
-    if (targetSubIds.length === 0) {
-        const activeHead = getActivePrimarySub(time);
-        if (activeHead) targetSubIds = [activeHead.id];
-    }
 
     if (currentColorLayer === 'text') {
         subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.color = hex; });
@@ -3700,10 +3964,20 @@ function renderRecentColors() {
         
         swatch.addEventListener('click', () => {
             colorPicker.color.hex8String = hex;
-            if (activeSub) {
-                if (currentColorLayer === 'text') activeSub.color = hex;
-                else if (currentColorLayer === 'bg') activeSub.backgroundColor = hex;
-                else if (currentColorLayer === 'shadow') activeSub.shadowColor = hex;
+            // Strict: Only if manually selected
+            if (selectedSubtitleIds.length > 0) {
+                const targetSubIds = selectedSubtitleIds;
+                if (currentColorLayer === 'text') {
+                    subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.color = hex; });
+                } else if (currentColorLayer === 'bg') {
+                    subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.backgroundColor = hex; });
+                } else if (currentColorLayer === 'shadow') {
+                    subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.shadowColor = hex; });
+                } else if (currentColorLayer === 'highlight') {
+                    subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.highlightColor = hex; });
+                } else if (currentColorLayer === 'highlight-shadow') {
+                    subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.highlightShadowColor = hex; });
+                }
                 
                 updatePreview(time);
                 syncJassub();
@@ -3747,12 +4021,24 @@ function renderRecentColors() {
         else if (input === pulseIntensityInput) pulseIntensitySlider.value = val;
         if (input === subScaleInput) subScaleSlider.value = val;
 
-        
-        let targetSubIds = selectedSubtitleIds;
-        if (targetSubIds.length === 0) {
-            const activeHead = getSidebarTargetSub(time);
-            if (activeHead) targetSubIds = [activeHead.id];
+        // 1. Update Overlay if focused (Capture First)
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            const ovId = window.OverlayManager.selectedId;
+            const props = {};
+            if (input === subRotationInput || input === subRotationSlider) props.rotation = parseInt(val);
+            if (input === subPosXInput || input === subPosXSlider) props.x = parseFloat(val);
+            if (input === subPosYInput || input === subPosYSlider) props.y = parseFloat(val);
+            if (input === subScaleInput || input === subScaleSlider) props.scale = parseInt(val);
+            
+            if (Object.keys(props).length > 0) {
+                window.OverlayManager.updateOverlay(ovId, props);
+                updatePreview(time);
+                return; // Stop here: Graphic focus captures the transformation
+            }
         }
+
+        // 2. Fallback to Subtitles (Strict: Only if selected)
+        let targetSubIds = selectedSubtitleIds;
 
         if (targetSubIds.length > 0) {
             subtitles.forEach(sub => {
@@ -3898,9 +4184,23 @@ subFontOverride.addEventListener('click', (e) => {
 
 resetRotationBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = getActivePrimarySub(time);
-    if (activeSub) {
-        activeSub.rotation = 0;
+    
+    // 1. Overlay Priority
+    if (window.OverlayManager && window.OverlayManager.selectedId) {
+        window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { rotation: 0 });
+        subRotationInput.value = 0;
+        subRotationSlider.value = 0;
+        updatePreview(time);
+        return;
+    }
+
+    // 2. Strict Subtitle Selection
+    if (selectedSubtitleIds.length > 0) {
+        pushToHistory();
+        selectedSubtitleIds.forEach(id => {
+            const sub = subtitles.find(s => s.id == id);
+            if (sub) sub.rotation = 0;
+        });
         subRotationInput.value = 0;
         subRotationSlider.value = 0;
         updatePreview(time);
@@ -3911,103 +4211,85 @@ resetRotationBtn.addEventListener('click', () => {
 
 resetScaleBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = getActivePrimarySub(time);
-    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
-    if (targetIds.length === 0) return;
+    
+    // 1. Overlay Priority
+    if (window.OverlayManager && window.OverlayManager.selectedId) {
+        window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { scale: 100 });
+        subScaleInput.value = 100;
+        subScaleSlider.value = 100;
+        updatePreview(time);
+        return;
+    }
 
-    pushToHistory();
-    targetIds.forEach(id => {
-        const sub = subtitles.find(s => s.id == id); // Loose equality for ID resilience
-        if (sub) sub.scale = 1.0;
-    });
-    
-    // Direct UI Feedback
-    subScaleInput.value = 100;
-    subScaleSlider.value = 100;
-    
-    updatePreview(time);
-    syncJassub();
-    ipcRenderer.invoke('save-subtitles', subtitles);
+    // 2. Strict Subtitle Selection
+    if (selectedSubtitleIds.length > 0) {
+        pushToHistory();
+        selectedSubtitleIds.forEach(id => {
+            const sub = subtitles.find(s => s.id == id);
+            if (sub) sub.scale = 1.0;
+        });
+        subScaleInput.value = 100;
+        subScaleSlider.value = 100;
+        updatePreview(time);
+        syncJassub();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
 });
 
 resetPosXBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = getActivePrimarySub(time);
-    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
-    if (targetIds.length === 0) return;
+    
+    // 1. Overlay Priority
+    if (window.OverlayManager && window.OverlayManager.selectedId) {
+        window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { x: 50 });
+        subPosXInput.value = "50.0";
+        subPosXSlider.value = 50;
+        updatePreview(time);
+        return;
+    }
 
-    pushToHistory();
-    targetIds.forEach(id => {
-        const sub = subtitles.find(s => s.id == id);
-        if (sub) {
-            sub.x = 0.5;
-            sub.y = 0.8;
-        }
-    });
-    
-    // Direct UI Feedback
-    subPosXInput.value = "50.0";
-    subPosXSlider.value = 50;
-    
-    updatePreview(time);
-    syncJassub();
-    ipcRenderer.invoke('save-subtitles', subtitles);
+    // 2. Strict Subtitle Selection
+    if (selectedSubtitleIds.length > 0) {
+        pushToHistory();
+        selectedSubtitleIds.forEach(id => {
+            const sub = subtitles.find(s => s.id == id);
+            if (sub) sub.x = 0.5;
+        });
+        subPosXInput.value = "50.0";
+        subPosXSlider.value = 50;
+        updatePreview(time);
+        syncJassub();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
 });
 
 resetPosYBtn.addEventListener('click', () => {
     const time = wavesurfer.getCurrentTime();
-    const activeSub = getActivePrimarySub(time);
-    const targetIds = selectedSubtitleIds.length > 0 ? selectedSubtitleIds : (activeSub ? [activeSub.id] : []);
-    if (targetIds.length === 0) return;
-
-    pushToHistory();
-    targetIds.forEach(id => {
-        const sub = subtitles.find(s => s.id == id);
-        if (sub) sub.y = 0.8;
-    });
     
-    // Direct UI Feedback
-    subPosYInput.value = "80.0";
-    subPosYSlider.value = 80;
-    
-    updatePreview(time);
-    syncJassub();
-    ipcRenderer.invoke('save-subtitles', subtitles);
-});
-
-// Export Video with Progress
-exportVideoBtn.addEventListener('click', async () => {
-    if (subtitles.length === 0) return;
-    
-    // Show Modal
-    renderModal.classList.remove('hidden');
-    renderProgressBar.style.width = '0%';
-    renderPercentage.textContent = '0%';
-    renderStatus.textContent = 'Preparing Render...';
-    renderDetail.textContent = 'FFmpeg is starting the encoding process.';
-    closeRenderModalBtn.classList.add('hidden');
-
-    const assContent = generateAssContent();
-    const ratioVal = aspectRatioSelector.value;
-    let targetW = 1920, targetH = 1080;
-    if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
-    else if (ratioVal === '1/1') { targetW = 1080; targetH = 1080; }
-    else if (ratioVal === '4/5') { targetW = 1080; targetH = 1350; }
-
-    const result = await ipcRenderer.invoke('export-video', assContent, currentMediaPath, targetW, targetH, globalCanvasColor, currentBgImagePath, currentBgPosX, currentBgPosY, backgrounds);
-    
-    if (result.success) {
-        renderStatus.textContent = 'Render Complete!';
-        renderProgressBar.style.width = '100%';
-        renderPercentage.textContent = '100%';
-        renderDetail.textContent = `Video saved to: ${result.path}`;
-    } else {
-        renderStatus.textContent = 'Render Failed';
-        renderProgressBar.style.backgroundColor = '#ff4b4b';
-        renderDetail.textContent = `Error: ${result.error || 'Unknown error'}`;
+    // 1. Overlay Priority
+    if (window.OverlayManager && window.OverlayManager.selectedId) {
+        window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { y: 50 });
+        subPosYInput.value = "50.0";
+        subPosYSlider.value = 50;
+        updatePreview(time);
+        return;
     }
-    closeRenderModalBtn.classList.remove('hidden');
+
+    // 2. Strict Subtitle Selection
+    if (selectedSubtitleIds.length > 0) {
+        pushToHistory();
+        selectedSubtitleIds.forEach(id => {
+            const sub = subtitles.find(s => s.id == id);
+            if (sub) sub.y = 0.5;
+        });
+        subPosYInput.value = "50.0";
+        subPosYSlider.value = 50;
+        updatePreview(time);
+        syncJassub();
+        ipcRenderer.invoke('save-subtitles', subtitles);
+    }
 });
+
 
 closeRenderModalBtn.addEventListener('click', () => {
     renderModal.classList.add('hidden');
@@ -4039,7 +4321,15 @@ function parseTimeStr(timeStr) {
 // History Utility
 function pushToHistory() {
     // Only save if different from last
-    const current = JSON.stringify({ subs: subtitles, bgs: backgrounds });
+    const historyState = { 
+        subs: subtitles, 
+        bgs: backgrounds 
+    };
+    if (window.OverlayManager) {
+        historyState.ovs = JSON.parse(JSON.stringify(window.OverlayManager.overlays));
+    }
+
+    const current = JSON.stringify(historyState);
     if (undoStack.length > 0 && undoStack[undoStack.length - 1] === current) return;
     
     undoStack.push(current);
@@ -4050,19 +4340,37 @@ function pushToHistory() {
 
 function undoActions() {
     if (undoStack.length === 0) return;
-    redoStack.push(JSON.stringify({ subs: subtitles, bgs: backgrounds }));
+    
+    const currentState = { subs: subtitles, bgs: backgrounds };
+    if (window.OverlayManager) {
+        currentState.ovs = JSON.parse(JSON.stringify(window.OverlayManager.overlays));
+    }
+    redoStack.push(JSON.stringify(currentState));
+    
     const data = JSON.parse(undoStack.pop());
     subtitles = data.subs;
     backgrounds = data.bgs;
+    if (window.OverlayManager && data.ovs) {
+        window.OverlayManager.load(data.ovs);
+    }
     updateAfterHistoryChange();
 }
 
 function redoActions() {
     if (redoStack.length === 0) return;
-    undoStack.push(JSON.stringify({ subs: subtitles, bgs: backgrounds }));
+    
+    const currentState = { subs: subtitles, bgs: backgrounds };
+    if (window.OverlayManager) {
+        currentState.ovs = JSON.parse(JSON.stringify(window.OverlayManager.overlays));
+    }
+    undoStack.push(JSON.stringify(currentState));
+    
     const data = JSON.parse(redoStack.pop());
     subtitles = data.subs;
     backgrounds = data.bgs;
+    if (window.OverlayManager && data.ovs) {
+        window.OverlayManager.load(data.ovs);
+    }
     updateAfterHistoryChange();
 }
 
@@ -4072,6 +4380,11 @@ function updateAfterHistoryChange() {
     renderSubtitleList();
     renderSubtitleTrack();
     renderBackgroundTrack();
+    if (window.OverlayManager) {
+        window.OverlayManager.renderList();
+        window.OverlayManager.renderTimeline();
+        window.OverlayManager.renderCanvas(time);
+    }
     updateHistoryButtons();
     ipcRenderer.invoke('save-subtitles', subtitles);
     ipcRenderer.invoke('save-backgrounds', backgrounds);
@@ -4165,6 +4478,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     
     // Load last session config
     const config = await ipcRenderer.invoke('get-config');
+    if (window.OverlayManager && config.mgOverlays) {
+        window.OverlayManager.load(config.mgOverlays);
+    }
     if (config) {
         if (config.lastFile) {
             loadMedia(config.lastFile);

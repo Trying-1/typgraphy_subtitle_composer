@@ -16,6 +16,7 @@
                     <button class="tab-btn" data-tab="subtitles-tab">Subtitles</button>
                     <button class="tab-btn active" id="btn-design-tab" data-tab="design-tab">Design</button>
                     <button class="tab-btn" id="btn-animation-tab" data-tab="animation-tab">Animation</button>
+                    <button class="tab-btn" data-tab="overlay-tab">Overlay</button>
                     <button class="tab-btn" data-tab="resources-tab">Resources</button>
                     <button class="tab-btn" data-tab="project-tab">Project</button>
                 </div>
@@ -250,6 +251,102 @@
                 </div>
 
 
+                <!-- Tab 4: Overlay (Image/Sticker Management) -->
+                <div id="overlay-tab" class="tab-panel">
+                    <div class="typography-controls-sidebar">
+                        <div class="ov-subtabs-nav">
+                            <button class="ov-subtab-btn active" data-ov-tab="ov-lib-panel">Asset Library</button>
+                            <button class="ov-subtab-btn" data-ov-tab="ov-timeline-panel">Timeline</button>
+                        </div>
+
+                        <!-- Panel 1: Asset Library -->
+                        <div id="ov-lib-panel" class="ov-subtab-panel active">
+                            <div class="section-actions-row">
+                                <span class="help-text-small">Project Assets</span>
+                                <div style="margin-left:auto; display:flex; gap:6px;">
+                                    <button id="add-selected-overlay-btn" class="btn btn-primary mini-action-btn" style="background:#4f46e5; border:none; display:none;">Add to Timeline</button>
+                                    <button id="import-overlay-btn" class="btn mini-action-btn">+ Import</button>
+                                </div>
+                            </div>
+                            <div id="overlay-library" class="overlay-list-container library-container">
+                                <div class="help-text-mini" style="text-align:center; padding: 15px; opacity:0.5;">
+                                    No assets imported.
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Panel 2: Timeline Instances -->
+                        <div id="ov-timeline-panel" class="ov-subtab-panel">
+                            <div class="section-actions-row">
+                                <span class="help-text-small">Active Layers</span>
+                            </div>
+                            <div id="overlay-timeline-list" class="overlay-list-container active-instances-container">
+                                <div class="help-text-mini" style="text-align:center; padding: 15px; opacity:0.5;">
+                                    Empty timeline.
+                                </div>
+                            </div>
+
+                            <div id="overlay-props-panel" class="overlay-props-container" style="display:none;">
+                                <div class="props-divider"></div>
+                                <label class="props-header">Overlay Properties</label>
+                                
+                                <div class="control-group">
+                                    <label>Scale & Opacity</label>
+                                    <div class="size-inputs-row">
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">Scale (%)</span>
+                                            <input type="number" id="overlay-scale" value="100" min="1" max="1000">
+                                        </div>
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">Opacity</span>
+                                            <input type="number" id="overlay-opacity" value="100" min="0" max="100">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="control-group">
+                                    <label>Position X (%)</label>
+                                    <div class="size-inputs-row">
+                                        <input type="range" id="overlay-pos-x-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                        <input type="number" id="overlay-pos-x" value="50" min="0" max="100" step="0.1">
+                                    </div>
+                                </div>
+
+                                <div class="control-group">
+                                    <label>Position Y (%)</label>
+                                    <div class="size-inputs-row">
+                                        <input type="range" id="overlay-pos-y-slider" min="0" max="100" value="50" class="size-slider" step="0.1">
+                                        <input type="number" id="overlay-pos-y" value="50" min="0" max="100" step="0.1">
+                                    </div>
+                                </div>
+
+                                <div class="control-group">
+                                    <label>Rotation (Degrees)</label>
+                                    <div class="size-inputs-row">
+                                        <input type="range" id="overlay-rotation-slider" min="-180" max="180" value="0" class="size-slider">
+                                        <input type="number" id="overlay-rotation" value="0" min="-360" max="360">
+                                    </div>
+                                </div>
+                                
+                                <div class="control-group">
+                                    <label>Timing (Seconds)</label>
+                                    <div class="size-inputs-row">
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">Start</span>
+                                            <input type="number" id="overlay-start" value="0.00" step="0.01" min="0">
+                                        </div>
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">End</span>
+                                            <input type="number" id="overlay-end" value="1.00" step="0.01" min="0">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
                 <!-- Tab 5: Resources (Media Asset Library) -->
                 <div id="resources-tab" class="tab-panel">
                     <div class="resources-panel">
@@ -375,6 +472,7 @@
             <div id="preview-viewport" class="preview-viewport">
                 <div id="video-container" class="video-container">
                     <video id="main-video" class="main-video"></video>
+                    <div id="overlay-layer" class="overlay-layer"></div>
                     <!-- Dedicated Professional Renderer Canvas -->
                     <canvas id="jassub-canvas" class="jassub-canvas"></canvas>
                     <div id="subtitle-overlay" class="subtitle-overlay">
@@ -445,6 +543,11 @@
                             <!-- Background blocks will be rendered here -->
                         </div>
                     </div>
+                    <div id="overlay-track-container" class="subtitle-track-container ov-track-container">
+                        <div id="overlay-track" class="subtitle-track ov-track">
+                            <!-- Graphic overlay blocks will be rendered here -->
+                        </div>
+                    </div>
                     <div id="marker-layer" class="marker-layer">
                         <!-- Markers will be rendered here -->
                     </div>
@@ -492,6 +595,8 @@
     <script src="lib/animations.js"></script>
     <script src="lib/fontPicker.js"></script>
     <script src="lib/colorPicker.js"></script>
+    <script src="lib/overlayPicker.js"></script>
+    <script src="lib/overlayManager.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>
