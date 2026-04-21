@@ -288,7 +288,13 @@
 
                             <div id="overlay-props-panel" class="overlay-props-container" style="display:none;">
                                 <div class="props-divider"></div>
-                                <label class="props-header">Overlay Properties</label>
+                                <div style="display: flex; align-items: center; justify-content: space-between;">
+                                    <label class="props-header">Overlay Properties</label>
+                                    <div style="display: flex; gap: 4px;">
+                                        <button id="overlay-add-keyframe-btn" class="btn btn-primary mini-action-btn" style="background:#8b5cf6; border:none; padding: 2px 8px; font-size: 10px;" title="Pin current state as a keyframe">💎 Pin</button>
+                                        <button id="overlay-clear-keyframes-btn" class="btn btn-primary mini-action-btn" style="background:#ef4444; border:none; padding: 2px 8px; font-size: 10px;" title="Remove all keyframes from this overlay">🗑️ Clear</button>
+                                    </div>
+                                </div>
                                 
                                 <div class="control-group">
                                     <label>Scale & Opacity</label>
@@ -593,6 +599,7 @@
 
     <script src="lib/jassub/jassub.bundle.js"></script>
     <script src="lib/animations.js"></script>
+    <script src="lib/keyframeEngine.js"></script>
     <script src="lib/fontPicker.js"></script>
     <script src="lib/colorPicker.js"></script>
     <script src="lib/overlayPicker.js"></script>

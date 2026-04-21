@@ -122,6 +122,59 @@ ipcMain.handle('open-multiple-bg-images', async () => {
     return result.filePaths;
 });
 
+function buildKfExpr(overlay, prop, defaultVal, targetSize = null) {
+    if (!overlay.keyframes || overlay.keyframes.length === 0) {
+        if (targetSize) return `${targetSize}*${defaultVal}/100`;
+        return `${defaultVal}`;
+    }
+
+    const start = overlay.start || 0;
+    const kfs = [...overlay.keyframes].sort((a, b) => a.timeOffset - b.timeOffset);
+    
+    // Fallback if no keyframes (usually handled above)
+    let safeDefault = defaultVal !== undefined && defaultVal !== null ? defaultVal : 0;
+    let expr = `${safeDefault}`;
+    if (targetSize) expr = `${targetSize}*${safeDefault}/100`;
+
+    // Process keyframes into nested if-expressions
+    // We iterate backwards to build the nested structure
+    // Logic: if(between(t, t1, t2), v1 + (v2-v1)*(t-t1)/(t2-t1), fallback)
+    
+    // First, handle the tail (after last keyframe)
+    const lastKf = kfs[kfs.length - 1];
+    let tailVal = lastKf[prop] !== undefined ? lastKf[prop] : defaultVal;
+    if (targetSize) tailVal = `${targetSize}*${tailVal}/100`;
+    expr = `${tailVal}`;
+
+    for (let i = kfs.length - 1; i >= 0; i--) {
+        const k2 = kfs[i];
+        const k1 = i > 0 ? kfs[i - 1] : { timeOffset: 0, [prop]: defaultVal }; // Anchor at start
+
+        const t1 = start + k1.timeOffset;
+        const t2 = start + k2.timeOffset;
+        const v1 = (k1[prop] !== undefined && k1[prop] !== null) ? k1[prop] : safeDefault;
+        const v2 = (k2[prop] !== undefined && k2[prop] !== null) ? k2[prop] : safeDefault;
+        
+        let v1_expr = `${(Number(v1) || 0).toFixed(3)}`;
+        let delta_expr = `${(Number(v2 - v1) || 0).toFixed(3)}`;
+        if (targetSize) {
+            v1_expr = `${targetSize}*${v1}/100`;
+            delta_expr = `${targetSize}*${v2 - v1}/100`;
+        }
+
+        const duration = t2 - t1;
+        if (duration > 0) {
+            const lerp = `(${v1_expr}+(${delta_expr})*(t-${t1.toFixed(3)})/${duration.toFixed(3)})`;
+            expr = `if(between(t,${t1.toFixed(3)},${t2.toFixed(3)}),${lerp},${expr})`;
+        }
+    }
+
+    // Finally, handle the head (before first keyframe if it doesn't start at 0)
+    // Actually our anchor at start handles it.
+    
+    return expr;
+}
+
 ipcMain.handle('save-font-config', async (event, font) => {
     saveConfig({ lastFont: font });
 });
@@ -322,6 +375,7 @@ ipcMain.handle('save-ass', async (event, assContent) => {
 });
 
 ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 1920, targetH = 1080, canvasColor = '#000000', bgImagePath = null, bgPosX = 50, bgPosY = 50, backgrounds = [], overlays = [] }) => {
+    console.log('--- EXPORT START: ANTIGRAVITY_V8 ---');
     const outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
     
     // Normalize color
@@ -345,8 +399,8 @@ ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 
             const ext = path.extname(mediaPath).toLowerCase();
             const isAudio = ['.mp3', '.wav', '.flac', '.m4a'].includes(ext);
             
-            const filterPath = tempAssPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-            const assetsDir = path.join(__dirname, 'assets').replace(/\\/g, '/').replace(/:/g, '\\:');
+            const filterPath = tempAssPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
+            const assetsDir = path.join(__dirname, 'assets').replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
 
             let args = ['-y'];
             let filterStr = '';
@@ -413,15 +467,24 @@ ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 
                         args.push('-i', ov.path);
                     }
                     
-                    const ovName = `[vov${index}]`;
                     const ovScaled = `[ovs${index}]`;
-                    const ovScaleVal = ov.scale / 100;
+                    const ovName = `[ov${index}]`;
 
-                    // Scale overlay relative to its own size
-                    filterStr += `[${inputIndex}:v]scale=iw*${ovScaleVal}:-1${ovScaled};`;
+                    const xExpr = buildKfExpr(ov, 'x', ov.x || 0, 'W') + '-w/2';
+                    const yExpr = buildKfExpr(ov, 'y', ov.y || 0, 'H') + '-h/2';
+                    const scaleExpr = buildKfExpr(ov, 'scale', ov.scale || 100);
+                    const rotationExpr = buildKfExpr(ov, 'rotation', ov.rotation || 0);
+
+                    // 1. Format, Rotate, and Scale Filter Chain
+                    // We must convert rotation degrees to radians for FFmpeg
+                    const rotRadExpr = `(${rotationExpr})*PI/180`;
                     
-                    // Overlay with user positioning and temporal duration
-                    filterStr += `${lastOutput}${ovScaled}overlay=x=${targetW}*${ov.x}/100-w/2:y=${targetH}*${ov.y}/100-h/2:enable='between(t,${ov.start},${ov.end})'${ovName};`;
+                    // Adopt the proven pattern from the reference project
+                    // format=yuva420p (alpha support) -> rotate -> scale
+                    filterStr += `[${inputIndex}:v]format=yuva420p,rotate='${rotRadExpr}':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)',scale='(${scaleExpr})/100*iw':-1:eval=frame${ovScaled};`;
+                    
+                    // 2. Overlay with dynamic X/Y and enable duration
+                    filterStr += `${lastOutput}${ovScaled}overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${ov.start},${ov.end})'${ovName};`;
                     
                     lastOutput = ovName;
                 });

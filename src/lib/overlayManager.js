@@ -11,6 +11,7 @@ class OverlayManager {
         this.ui = {}; // Cache for property inputs
         this._selectedListenersId = null; // Track which overlay has listeners attached
         this.selectedLibId = null; // Track selection in the asset library
+        this.stagedProps = {}; // { overlayId: { x, y, scale... } } - Uncommitted edits
         
         // Auto-map local project assets
         if (document.readyState === 'loading') {
@@ -72,8 +73,9 @@ class OverlayManager {
             opacity: 100,
             rotation: 0,
             start: this.currentTime,
-            end: this.currentTime + 1.0,
-            track: 0
+            end: this.currentTime + 3.0,
+            track: 0,
+            keyframes: []
         };
 
         this.overlays.push(newOverlay);
@@ -94,6 +96,9 @@ class OverlayManager {
     }
 
     deselect() {
+        if (this.selectedId) {
+            delete this.stagedProps[this.selectedId];
+        }
         this.selectedId = null;
         this.renderList();
         this.renderTimeline();
@@ -119,11 +124,30 @@ class OverlayManager {
     updateOverlay(id, props) {
         const ov = this.overlays.find(o => o.id === id);
         if (ov) {
-            Object.assign(ov, props);
+            const duration = ov.end - ov.start;
+            let timeOffset = this.currentTime - ov.start;
+            
+            console.log(`[OverlayManager] updateOverlay (Manual) | id: ${id} | offset: ${timeOffset.toFixed(3)}s | props:`, props);
+
+            // 💡 Boundary Snapping: 
+            // Snapping to frame-level precision (0.02s)
+            if (timeOffset < 0.02) timeOffset = 0;
+            if (Math.abs(timeOffset - duration) < 0.02) timeOffset = duration;
+
+            if (timeOffset === 0) {
+                console.log(`[OverlayManager] Updating BASE props at start`);
+                Object.assign(ov, props);
+                this._save();
+            } else {
+                // 🛑 MANUAL MODE: Do not create keyframe. Stage for preview only.
+                console.log(`[OverlayManager] Staging props for preview at ${timeOffset.toFixed(3)}s`);
+                if (!this.stagedProps[id]) this.stagedProps[id] = {};
+                Object.assign(this.stagedProps[id], props);
+            }
+
             this.renderTimeline();
             this.renderCanvas(this.currentTime);
             if (this.onUpdate) this.onUpdate(this.overlays);
-            this._save();
         }
     }
 
@@ -137,6 +161,90 @@ class OverlayManager {
         this.renderList();
         this.renderTimeline();
         this.renderCanvas(this.currentTime);
+    }
+
+    addKeyframeAtCurrentTime(id) {
+        const ov = this.overlays.find(o => o.id === id);
+        if (ov) {
+            const duration = ov.end - ov.start;
+            let timeOffset = this.currentTime - ov.start;
+            
+            console.log(`[OverlayManager] Manual Pin | id: ${id} | offset: ${timeOffset.toFixed(3)}s`);
+
+            // 💡 Boundary Snapping:
+            if (timeOffset < 0.02) timeOffset = 0;
+            if (Math.abs(timeOffset - duration) < 0.02) timeOffset = duration;
+
+            // Relaxed Guard: allow slight overshoot
+            if (timeOffset < -0.05 || timeOffset > (duration + 0.05)) return;
+
+            if (!ov.keyframes) ov.keyframes = [];
+            
+            // 💡 COMMIT Logic:
+            // 1. Capture absolute current state (interpolated)
+            const currentState = KeyframeEngine.getInterpolatedState(ov, this.currentTime);
+            // 2. Merge with any STAGED props
+            const finalState = {
+                ...currentState,
+                ...(this.stagedProps[id] || {})
+            };
+            
+            // Find existing or create new
+            let kf = ov.keyframes.find(k => Math.abs(k.timeOffset - timeOffset) < 0.05);
+            if (kf) {
+                console.log(`[OverlayManager] Pinning to EXISTING keyframe`);
+                Object.assign(kf, finalState);
+                kf.timeOffset = timeOffset; // Ensure snap position
+            } else {
+                console.log(`[OverlayManager] Pinning to NEW keyframe`);
+                ov.keyframes.push({
+                    ...finalState,
+                    timeOffset: timeOffset // Force the intentional offset to win
+                });
+                ov.keyframes.sort((a,b) => a.timeOffset - b.timeOffset);
+            }
+
+            // Flush staging
+            delete this.stagedProps[id];
+
+            this.renderTimeline();
+            this.renderCanvas(this.currentTime);
+            this._save();
+        }
+    }
+
+    getLiveProps(id) {
+        const ov = this.overlays.find(o => o.id === id);
+        if (!ov) return null;
+
+        // 1. Get base/interpolated state
+        const baseState = KeyframeEngine.getInterpolatedState(ov, this.currentTime);
+
+        // 2. Overlay with staging
+        return {
+            ...baseState,
+            ...(this.stagedProps[id] || {})
+        };
+    }
+
+    clearKeyframes(id) {
+        const ov = this.overlays.find(o => o.id === id);
+        if (ov) {
+            ov.keyframes = [];
+            this.renderTimeline();
+            this.renderCanvas(this.currentTime);
+            this._save();
+        }
+    }
+
+    removeKeyframe(id, timeOffset) {
+        const ov = this.overlays.find(o => o.id === id);
+        if (ov && ov.keyframes) {
+            ov.keyframes = ov.keyframes.filter(k => Math.abs(k.timeOffset - timeOffset) > 0.05);
+            this.renderTimeline();
+            this.renderCanvas(this.currentTime);
+            this._save();
+        }
     }
 
     _save() {
@@ -270,7 +378,14 @@ class OverlayManager {
         // Sync track width with main timeline
         const duration = (window.getProjectDuration && window.getProjectDuration()) || (window.wavesurfer && window.wavesurfer.getDuration()) || 0;
         const timelineWidth = (window.getTimelineWidth && window.getTimelineWidth()) || 0;
-        if (timelineWidth > 0) track.style.width = `${timelineWidth}px`;
+        if (timelineWidth > 0) {
+            track.style.width = `${timelineWidth}px`;
+            // Ensure any wrapper also matches if it exists
+            const wrapper = track.parentElement;
+            if (wrapper && wrapper.classList.contains('track-container')) {
+                wrapper.style.width = `${timelineWidth}px`;
+            }
+        }
 
         track.innerHTML = '';
         if (duration <= 0) return;
@@ -303,7 +418,13 @@ class OverlayManager {
             block.style.left = `${left}%`;
             block.style.width = `${width}%`;
             block.style.top = `${trackIndex * rowHeight + 3}px`;
-            block.textContent = ov.name;
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = ov.name;
+            nameSpan.style.pointerEvents = 'none';
+            nameSpan.style.flex = '1';
+            nameSpan.style.overflow = 'hidden';
+            nameSpan.style.textOverflow = 'ellipsis';
+            block.appendChild(nameSpan);
             block.title = `${ov.name} (${ov.start.toFixed(2)}s - ${ov.end.toFixed(2)}s)`;
 
             // Handles
@@ -313,6 +434,36 @@ class OverlayManager {
             rightHandle.className = 'resize-handle handle-right';
             block.appendChild(leftHandle);
             block.appendChild(rightHandle);
+
+            // 💎 Keyframe Diamonds
+            if (ov.keyframes && ov.keyframes.length > 0) {
+                const blockDuration = ov.end - ov.start;
+                console.log(`[OverlayManager] RENDER: ${ov.id} has ${ov.keyframes.length} keyframes.`);
+                
+                ov.keyframes.forEach((kf, idx) => {
+                    if (blockDuration <= 0) return;
+                    const kfPos = (kf.timeOffset / blockDuration) * 100;
+                    
+                    const diamond = document.createElement('div');
+                    diamond.className = 'ov-kf-diamond';
+                    diamond.style.left = `${kfPos}%`;
+                    diamond.title = `Keyframe #${idx + 1} at +${kf.timeOffset.toFixed(2)}s`;
+                    diamond.textContent = idx + 1; // Visual index
+                    diamond.style.zIndex = '1000'; // Final forced elevation
+                    
+                    console.log(`  -> Drawing Diamond #${idx + 1} at ${kfPos.toFixed(1)}% (offset: ${kf.timeOffset.toFixed(2)}s)`);
+
+                    diamond.onmousedown = (e) => {
+                        if (e.button === 2) { // Right Click
+                            e.stopPropagation();
+                            this.removeKeyframe(ov.id, kf.timeOffset);
+                        }
+                    };
+                    diamond.oncontextmenu = (e) => e.preventDefault();
+                    block.appendChild(diamond);
+                });
+                console.log(`[OverlayManager] Block ${ov.id} total children count: ${block.children.length}`);
+            }
 
             // Interaction State
             let isDragging = false;
@@ -458,11 +609,19 @@ class OverlayManager {
             img.className = 'overlay-instance';
             img.dataset.id = ov.id;
             
+            // 💎 Keyframe Interpolation
+            const state = KeyframeEngine.getInterpolatedState(ov, currentTime);
+            
+            // 💡 STAGING Overlay: Apply uncommitted staged edits on top
+            if (this.stagedProps[ov.id]) {
+                Object.assign(state, this.stagedProps[ov.id]);
+            }
+
             // Apply properties
-            img.style.left = `${ov.x}%`;
-            img.style.top = `${ov.y}%`;
-            img.style.transform = `translate(-50%, -50%) scale(${ov.scale / 100}) rotate(${ov.rotation}deg)`;
-            img.style.opacity = ov.opacity / 100;
+            img.style.left = `${state.x}%`;
+            img.style.top = `${state.y}%`;
+            img.style.transform = `translate(-50%, -50%) scale(${state.scale / 100}) rotate(${state.rotation}deg)`;
+            img.style.opacity = state.opacity / 100;
             
             if (ov.id === this.selectedId) {
                 img.classList.add('selected');
@@ -489,12 +648,11 @@ class OverlayManager {
                 const onMouseMoveXY = (ev) => {
                     if (!isDraggingXY) return;
                     
-                    // Absolute positioning: cursor follows center
-                    const targetX = ((ev.clientX - layerRect.left) / layerRect.width) * 100;
-                    const targetY = ((ev.clientY - layerRect.top) / layerRect.height) * 100;
+                    const targetX = Math.max(0, Math.min(100, ((ev.clientX - layerRect.left) / layerRect.width) * 100));
+                    const targetY = Math.max(0, Math.min(100, ((ev.clientY - layerRect.top) / layerRect.height) * 100));
                     
-                    ov.x = Math.max(0, Math.min(100, targetX));
-                    ov.y = Math.max(0, Math.min(100, targetY));
+                    // ❗ REFACTORED: Use updateOverlay to trigger keyframing/logic
+                    this.updateOverlay(ov.id, { x: targetX, y: targetY });
                     
                     // Direct Visual Update (Highest Priority)
                     if (rafId) cancelAnimationFrame(rafId);

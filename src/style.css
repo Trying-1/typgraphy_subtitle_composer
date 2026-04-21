@@ -284,6 +284,20 @@ body {
     background: #666;
 }
 
+.ov-kf-diamond {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: #fff;
+    transform: translateX(-50%) translateY(-50%) rotate(45deg);
+    top: 50%;
+    z-index: 100;
+    border: 1px solid rgba(0,0,0,0.3);
+    pointer-events: auto;
+    cursor: pointer;
+    box-shadow: 0 0 5px rgba(255,255,255,0.5);
+}
+
 .grid-point.active {
     background: #ffcc00;
     box-shadow: 0 0 8px rgba(255, 204, 0, 0.6);
@@ -530,6 +544,8 @@ input[type=number]::-webkit-outer-spin-button {
     width: 100%;
     overflow-x: auto;
     overflow-y: visible;
+    padding-right: 250px; /* The Global Timeline Tail - ensures end-of-clip diamonds are visible */
+    box-sizing: border-box;
 }
 
 .marker-layer.hidden {
@@ -2590,6 +2606,7 @@ input[type=number]::-webkit-outer-spin-button {
     height: 40px;
     border-bottom: 1px solid rgba(255,255,255,0.05);
     box-sizing: border-box;
+    overflow: visible; /* Ensure keyframe diamonds at 0% or 100% are not clipped by the lane */
 }
 
 .ov-track-label {
@@ -2619,7 +2636,6 @@ input[type=number]::-webkit-outer-spin-button {
     position: absolute;
     height: 34px;
     top: 3px;
-    margin-left: 30px; /* Offset for track label */
     background: linear-gradient(to right, #6366f1, #4f46e5); /* Indigo accent */
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 4px;
@@ -2631,7 +2647,7 @@ input[type=number]::-webkit-outer-spin-button {
     font-size: 10px;
     color: white;
     white-space: nowrap;
-    overflow: hidden;
+    overflow: visible; /* Allowing keyframe diamonds to show outside boundaries */
     text-overflow: ellipsis;
     z-index: 5;
     transition: box-shadow 0.2s, border-color 0.2s;

@@ -259,13 +259,15 @@ let projectDefaultFont = 'Arial';
  * Prioritizes loaded media, but falls back to the last segment's end time.
  */
 function getProjectDuration() {
-    let wsDur = (wavesurfer && typeof wavesurfer.getDuration === 'function') ? wavesurfer.getDuration() : 0;
-    if (wsDur > 0) return wsDur;
-    
+    const wsDur = (wavesurfer && typeof wavesurfer.getDuration === 'function') ? wavesurfer.getDuration() : 0;
     const lastSub = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.end)) : 0;
     const lastBG = backgrounds.length > 0 ? Math.max(...backgrounds.map(b => b.end)) : 0;
+    const lastOverlay = (window.OverlayManager && window.OverlayManager.overlays.length > 0) 
+        ? Math.max(...window.OverlayManager.overlays.map(o => o.end)) 
+        : 0;
+    
     // Default to at least 10 seconds to keep the timeline usable
-    return Math.max(lastSub, lastBG, 10);
+    return Math.max(wsDur, lastSub, lastBG, lastOverlay, 10);
 }
 
 /**
@@ -274,7 +276,13 @@ function getProjectDuration() {
 function getTimelineWidth() {
     const duration = getProjectDuration();
     const minPxPerSec = Number(zoomSlider.value);
-    return Math.max(timelineContainer.offsetWidth, duration * minPxPerSec);
+    
+    // We must ensure the width is at least the container width, 
+    // but calculated in a way that Wavesurfer also uses.
+    const calculatedWidth = duration * minPxPerSec;
+    const containerWidth = timelineContainer?.offsetWidth || 0;
+    
+    return Math.max(containerWidth, calculatedWidth);
 }
 window.getProjectDuration = getProjectDuration;
 window.getTimelineWidth = getTimelineWidth;
@@ -664,12 +672,12 @@ previewViewport.addEventListener('wheel', (e) => {
         
         // Priority: Selected Overlay
         if (window.OverlayManager && window.OverlayManager.selectedId) {
-            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
-            if (ov) {
+            const live = window.OverlayManager.getLiveProps(window.OverlayManager.selectedId);
+            if (live) {
                 hasUsedSKeyAction = true;
                 const delta = e.deltaY > 0 ? 0.95 : 1.05;
-                const newScale = Math.max(1, Math.min(1000, (ov.scale || 100) * delta));
-                window.OverlayManager.updateOverlay(ov.id, { scale: Math.round(newScale) });
+                const newScale = Math.max(1, Math.min(1000, (live.scale || 100) * delta));
+                window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { scale: Math.round(newScale) });
                 
                 // Sync UI
                 const overlayScaleInput = document.getElementById('overlay-scale');
@@ -701,14 +709,14 @@ previewViewport.addEventListener('wheel', (e) => {
 
         // Priority: Selected Overlay
         if (window.OverlayManager && window.OverlayManager.selectedId) {
-            const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
-            if (ov) {
+            const live = window.OverlayManager.getLiveProps(window.OverlayManager.selectedId);
+            if (live) {
                 hasUsedRKeyAction = true;
                 const delta = e.deltaY > 0 ? 5 : -5;
-                let newRot = (ov.rotation || 0) + delta;
+                let newRot = (live.rotation || 0) + delta;
                 if (newRot > 180) newRot -= 360;
                 if (newRot < -180) newRot += 360;
-                window.OverlayManager.updateOverlay(ov.id, { rotation: Math.round(newRot) });
+                window.OverlayManager.updateOverlay(window.OverlayManager.selectedId, { rotation: Math.round(newRot) });
                 
                 // Sync UI (Assuming we added rotation if it exists, if not we add it)
                 const overlayRotInput = document.getElementById('overlay-rotation');
@@ -1191,7 +1199,10 @@ function applySubStyle(el, sub, currentTime = 0) {
 }
 
 function updatePreview(time) {
-    if (window.OverlayManager) window.OverlayManager.renderCanvas(time);
+    if (window.OverlayManager) {
+        window.OverlayManager.currentTime = time;
+        window.OverlayManager.renderCanvas(time);
+    }
     // Multi-Track Interaction Layer: Still needed for dragging/selection
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
     const primarySub = getActivePrimarySub(time);
@@ -2827,14 +2838,20 @@ clearAudioBtn?.addEventListener('click', () => {
 playPauseBtn.addEventListener('click', () => wavesurfer.playPause());
 
 zoomSlider.addEventListener('input', (e) => {
-    const minPxPerSec = Number(e.target.value);
-    wavesurfer.zoom(minPxPerSec);
+    const duration = getProjectDuration();
+    const width = getTimelineWidth();
+    
+    // Calculate the EFFECTIVE pixels per second that the visual ruler is using
+    // This handles the "Math.max(containerWidth, ...)" case correctly
+    const effectivePxPerSec = width / duration;
+    
+    wavesurfer.zoom(effectivePxPerSec);
     
     // Explicitly update all width-dependent components
     renderTimelineRuler();
     renderSubtitleTrack();
     if (window.OverlayManager) window.OverlayManager.renderTimeline();
-    syncTrackScroll(); // Keep markers in sync
+    syncTrackScroll();
 });
 
 aspectRatioSelector.addEventListener('change', () => {
@@ -3138,6 +3155,23 @@ window.addEventListener('keydown', (e) => {
                     ipcRenderer.invoke('save-favorite-fonts', cachedFavorites);
                 }
             );
+        }
+        return;
+    }
+
+    // K = Pin Keyframe / Shift+K = Clear Keyframes
+    if (e.key.toLowerCase() === 'k') {
+        if (window.OverlayManager && window.OverlayManager.selectedId) {
+            e.preventDefault();
+            if (e.shiftKey) {
+                if (confirm('Clear ALL keyframes for this overlay?')) {
+                    window.OverlayManager.clearKeyframes(window.OverlayManager.selectedId);
+                    showToast('Keyframes Cleared', 'info');
+                }
+            } else {
+                window.OverlayManager.addKeyframeAtCurrentTime(window.OverlayManager.selectedId);
+                showToast('Keyframe Pinned 💎');
+            }
         }
         return;
     }
@@ -4526,6 +4560,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     updateCanvasSize();
     initJassub();
+
+    // Manual Keyframe Button
+    const addKfBtn = document.getElementById('overlay-add-keyframe-btn');
+    if (addKfBtn) {
+        addKfBtn.onclick = () => {
+            if (window.OverlayManager && window.OverlayManager.selectedId) {
+                window.OverlayManager.addKeyframeAtCurrentTime(window.OverlayManager.selectedId);
+            }
+        };
+    }
+
+    // Clear Keyframes Button
+    const clearKfBtn = document.getElementById('overlay-clear-keyframes-btn');
+    if (clearKfBtn) {
+        clearKfBtn.onclick = () => {
+            if (window.OverlayManager && window.OverlayManager.selectedId) {
+                if (confirm('Are you sure you want to remove ALL keyframes for this overlay?')) {
+                    window.OverlayManager.clearKeyframes(window.OverlayManager.selectedId);
+                }
+            }
+        };
+    }
 });
 
 let cachedFonts = null;
