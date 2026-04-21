@@ -356,25 +356,38 @@
                 <!-- Tab 5: Resources (Media Asset Library) -->
                 <div id="resources-tab" class="tab-panel">
                     <div class="resources-panel">
-                        <div class="control-group">
-                            <label>Media Imports</label>
-                            <p class="help-text">Build your project library here.</p>
-                            <div class="action-grid" style="grid-template-columns: 1fr 1fr 1fr;">
-                                <button id="resource-add-assets-btn" class="btn small primary">Add Images</button>
-                                <div style="position:relative; width:100%; height:100%;">
-                                    <button class="btn small primary" style="width:100%; pointer-events:none;">Add Color</button>
-                                    <input type="color" id="resource-add-color-input" style="position:absolute; top:0; left:0; width:100%; height:100%; opacity:0; cursor:pointer;">
+                        <div class="media-pool-header">
+                            <div class="segmented-control" style="background: rgba(0,0,0,0.4); border-radius: 6px; padding: 2px; display: flex; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.05);">
+                                <button id="res-tab-images" class="segment-btn active" onclick="switchResourceSubtab('images')" style="flex: 1; border: none; background: transparent; color: #fff; padding: 6px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer;">Images</button>
+                                <button id="res-tab-videos" class="segment-btn" onclick="switchResourceSubtab('videos')" style="flex: 1; border: none; background: transparent; color: #fff; padding: 6px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer;">Videos</button>
+                            </div>
+                            
+                            <div class="media-pool-toolbar" style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: space-between; align-items: center;">
+                                <div style="display: flex; gap: 6px;">
+                                    <button id="media-pool-import-btn" class="btn small primary" style="padding: 6px 12px;">
+                                        <span style="margin-right: 4px;">📥</span> Import
+                                    </button>
+                                    <div id="image-color-import" style="position:relative;">
+                                        <button class="btn small" style="padding: 6px; width: 32px;" title="Add Solid Color">🎨</button>
+                                        <input type="color" id="resource-add-color-input" style="position:absolute; top:0; left:0; width:100%; height:100%; opacity:0; cursor:pointer;">
+                                    </div>
                                 </div>
-                                <button id="resource-clear-assets-btn" class="btn small danger">Clear All</button>
+                                <button id="media-pool-clear-btn" class="btn small danger" title="Clear Active Library" style="padding: 6px;">
+                                    🗑️
+                                </button>
                             </div>
                         </div>
 
-
-
-                        <div class="control-group">
-                            <label>Background Assets</label>
-                            <div id="assets-list" class="assets-grid" style="max-height: 250px; overflow-y: auto; margin-bottom: 12px;">
-                                <!-- Background images used in project will appear here -->
+                        <!-- Media Grids -->
+                        <div id="subtab-images" class="resource-subtab-panel visible">
+                            <div id="assets-list" class="assets-grid luxe-scrollbar" style="max-height: 280px; overflow-y: auto;">
+                                <!-- Populated by renderer.js -->
+                            </div>
+                        </div>
+                        
+                        <div id="subtab-videos" class="resource-subtab-panel">
+                            <div id="active-video-assets-list" class="assets-grid luxe-scrollbar" style="max-height: 280px; overflow-y: auto;">
+                                <!-- Populated by videoAssetManager.js -->
                             </div>
                         </div>
 
@@ -417,16 +430,9 @@
                             <label>Project Actions</label>
                             <div class="action-grid">
                                 <button id="new-project-btn" class="btn small action-btn danger">New Project</button>
-                                <span></span> <!-- Spacer -->
-                                
-                                <button id="load-video-btn" class="btn small action-btn">Load Video</button>
-                                <button id="clear-video-btn" class="btn small action-btn" title="Unload Video Source">Clear Video</button>
                                 
                                 <button id="load-audio-btn" class="btn small action-btn">Load Audio</button>
                                 <button id="clear-audio-btn" class="btn small action-btn" title="Unload Audio Source">Clear Audio</button>
-                                
-                                <button id="load-bg-image-btn" class="btn small action-btn" title="Set Background Image">Set BG</button>
-                                <button id="clear-bg-image-btn" class="btn small action-btn" title="Remove Background Images">Clear BG</button>
                                 
                                 <button id="import-subtitles-btn" class="btn small action-btn" title="Import JSON or SRT data">Import Subs</button>
                                 <button id="clear-subtitles-btn-proj" class="btn small action-btn danger" title="Clear all subtitles">Clear Subtitles</button>
@@ -477,6 +483,7 @@
             <!-- Right Half: Video Preview Viewport -->
             <div id="preview-viewport" class="preview-viewport">
                 <div id="video-container" class="video-container">
+                    <div id="canvas-bg" class="canvas-bg"></div>
                     <video id="main-video" class="main-video"></video>
                     <div id="overlay-layer" class="overlay-layer"></div>
                     <!-- Dedicated Professional Renderer Canvas -->
@@ -522,6 +529,20 @@
                 </select>
                 <label for="zoom-slider">Zoom:</label>
                 <input type="range" id="zoom-slider" min="1" max="1000" value="500">
+                
+                <div class="checkbox-toggle-group">
+                    <input type="checkbox" id="sub-timeline-toggle" checked style="cursor: pointer;">
+                    <label for="sub-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Subs</label>
+                </div>
+                <div class="checkbox-toggle-group">
+                    <input type="checkbox" id="overlay-timeline-toggle" checked style="cursor: pointer;">
+                    <label for="overlay-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Overlays</label>
+                </div>
+                <div class="checkbox-toggle-group">
+                    <input type="checkbox" id="video-timeline-toggle" checked style="cursor: pointer;">
+                    <label for="video-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Video</label>
+                </div>
+
                 <button id="toggle-markers-btn" class="btn small" title="Toggle Markers Visibility">Show Markers</button>
                 <button id="clear-markers-btn" class="btn small" title="Clear All Markers">Clear Markers</button>
             </div>
@@ -552,6 +573,11 @@
                     <div id="overlay-track-container" class="subtitle-track-container ov-track-container">
                         <div id="overlay-track" class="subtitle-track ov-track">
                             <!-- Graphic overlay blocks will be rendered here -->
+                        </div>
+                    </div>
+                    <div id="video-track-container" class="subtitle-track-container video-track-container">
+                        <div id="video-track" class="subtitle-track video-track">
+                            <!-- Video block will be rendered here -->
                         </div>
                     </div>
                     <div id="marker-layer" class="marker-layer">
@@ -604,6 +630,8 @@
     <script src="lib/colorPicker.js"></script>
     <script src="lib/overlayPicker.js"></script>
     <script src="lib/overlayManager.js"></script>
+    <script src="lib/videoAssetManager.js"></script>
+    <script src="lib/videoTransformManager.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

@@ -122,6 +122,17 @@ ipcMain.handle('open-multiple-bg-images', async () => {
     return result.filePaths;
 });
 
+ipcMain.handle('open-multiple-videos', async () => {
+    const result = await dialog.showOpenDialog({
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+            { name: 'Videos', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'] }
+        ]
+    });
+    if (result.canceled) return null;
+    return result.filePaths;
+});
+
 function buildKfExpr(overlay, prop, defaultVal, targetSize = null) {
     if (!overlay.keyframes || overlay.keyframes.length === 0) {
         if (targetSize) return `${targetSize}*${defaultVal}/100`;
@@ -307,8 +318,15 @@ ipcMain.handle('save-favorite-fonts', async (event, favorites) => {
 });
 
 ipcMain.handle('save-project-assets', async (event, assets) => {
-
     saveConfig({ projectAssets: assets });
+});
+
+ipcMain.handle('save-video-assets', async (event, assets) => {
+    saveConfig({ videoAssets: assets });
+});
+
+ipcMain.handle('save-video-segments', async (event, segments) => {
+    saveConfig({ videoSegments: segments });
 });
 
 ipcMain.handle('save-backgrounds', async (event, backgrounds) => {
@@ -374,8 +392,23 @@ ipcMain.handle('save-ass', async (event, assContent) => {
     return filePath;
 });
 
-ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 1920, targetH = 1080, canvasColor = '#000000', bgImagePath = null, bgPosX = 50, bgPosY = 50, backgrounds = [], overlays = [] }) => {
-    console.log('--- EXPORT START: ANTIGRAVITY_V8 ---');
+ipcMain.handle('export-video', async (event, data) => {
+    const { 
+        assContent, 
+        videoPath = null,
+        audioPath = null,
+        targetW = 1920, 
+        targetH = 1080, 
+        canvasColor = '#000000', 
+        bgImagePath = null, 
+        bgPosX = 50, 
+        bgPosY = 50, 
+        backgrounds = [], 
+        videoSegments = [],
+        overlays = [] 
+    } = data;
+    
+    console.log('--- EXPORT START: ANTIGRAVITY_HACK ---', { videoPath, audioPath, overlayCount: overlays.length });
     const outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
     
     // Normalize color
@@ -396,58 +429,85 @@ ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 
         fs.writeFileSync(tempAssPath, assContent);
 
         return new Promise((resolve) => {
-            const ext = path.extname(mediaPath).toLowerCase();
-            const isAudio = ['.mp3', '.wav', '.flac', '.m4a'].includes(ext);
-            
             const filterPath = tempAssPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
             const assetsDir = path.join(__dirname, 'assets').replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
 
             let args = ['-y'];
             let filterStr = '';
             let lastOutput = '[0:v]';
-            let audioInputIdx = 1;
+            let audioInputIdx = -1; // -1 means none, 0 or 1 etc. means stream
             let currentInputIdx = 0;
 
-            if (isAudio) {
+            // 1. Determine Video Base
+            if (videoPath) {
+                // Input 0: Video
+                args.push('-i', videoPath);
+                filterStr += `[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}[vbase];`;
+                lastOutput = '[vbase]';
+                currentInputIdx = 1;
+                // Default audio to video if nothing better found yet
+                audioInputIdx = 0;
+            } else {
                 // Input 0: Color Base
                 const colorHex = normalizedColor.substring(0, 8);
                 args.push('-f', 'lavfi', '-i', `color=c=${colorHex}:s=${targetW}x${targetH}:r=30`);
-                // Input 1: Audio
-                args.push('-i', mediaPath);
-                
-                audioInputIdx = 1;
-                currentInputIdx = 2; // Next inputs (BGs, Overlays) start here
-            } else {
-                // Input 0: Video
-                args.push('-i', mediaPath);
-                
-                // Initial Scale/Crop of the video to match target orientation
-                filterStr += `[0:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}[vbase];`;
-                lastOutput = '[vbase]';
-                
-                audioInputIdx = 0;
-                currentInputIdx = 1; // Next inputs start here
+                lastOutput = '[0:v]';
+                currentInputIdx = 1;
             }
 
-            // 1. Backgrounds
+            // 2. Determine Audio Source
+            if (audioPath) {
+                // Add explicit audio input
+                audioInputIdx = currentInputIdx++;
+                args.push('-i', audioPath);
+            }
+
+            // 1. Backgrounds (Images)
             if (backgrounds && backgrounds.length > 0) {
                 backgrounds.forEach((bg, index) => {
                     const inputIndex = currentInputIdx++;
-                    let px = bg.x / 100;
-                    let py = bg.y / 100;
                     const outputName = `[vbg${index}]`;
+                    const vX = bg.x ?? 50;
+                    const vY = bg.y ?? 50;
+                    const vScale = bg.scale ?? 1.0;
+                    const vRot = bg.rotation ?? 0;
 
                     if (bg.path.startsWith('color:')) {
                         const hex = bg.path.split(':')[1].replace('#', '0x');
                         const aColorHex = hex.padEnd(8, 'F').substring(0, 8);
                         args.push('-f', 'lavfi', '-i', `color=c=${aColorHex}:s=${targetW}x${targetH}:r=30`);
-                        filterStr += `[${inputIndex}:v]format=yuv420p[scaledbg${index}];`;
+                        filterStr += `[${inputIndex}:v]format=yuva420p[vbgsrc${index}];`;
                     } else {
                         args.push('-loop', '1', '-i', bg.path);
-                        filterStr += `[${inputIndex}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}:(in_w-${targetW})*${px}:(in_h-${targetH})*${py}[scaledbg${index}];`;
+                        // Standard Transform Chain: Cover -> Scale -> Rotate
+                        filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
+                                     `scale=iw*${vScale}:ih*${vScale},` +
+                                     `rotate=${vRot}*PI/180:c=none:ow='hypot(iw,ih)':oh=ow[vbgsrc${index}];`;
                     }
 
-                    filterStr += `${lastOutput}[scaledbg${index}]overlay=enable='between(t,${bg.start},${bg.end})'${outputName};`;
+                    filterStr += `${lastOutput}[vbgsrc${index}]overlay=x=(${targetW}*${vX}/100)-(w/2):y=(${targetH}*${vY}/100)-(h/2):enable='between(t,${bg.start},${bg.end})'${outputName};`;
+                    lastOutput = outputName;
+                });
+            }
+
+            // 1.5 Video Segments
+            if (videoSegments && videoSegments.length > 0) {
+                // Sort by track descending to ensure correct Z-order layering (higher tracks on top/rendered later)
+                const sortedSegments = [...videoSegments].sort((a, b) => (b.track || 0) - (a.track || 0));
+                
+                sortedSegments.forEach((seg, index) => {
+                    const inputIndex = currentInputIdx++;
+                    const outputName = `[vseg${index}]`;
+                    
+                    args.push('-i', seg.path);
+                    
+                    // Transform Chain: Cover -> Scale -> Rotate -> Sync Time
+                    filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
+                                 `scale=iw*${seg.scale ?? 1.0}:ih*${seg.scale ?? 1.0},` +
+                                 `rotate=${seg.rotation ?? 0}*PI/180:c=none:ow='hypot(iw,ih)':oh=ow,` +
+                                 `setpts=PTS-STARTPTS+${seg.start}/TB[vsegsrc${index}];`;
+                    
+                    filterStr += `${lastOutput}[vsegsrc${index}]overlay=x=(${targetW}*${seg.x ?? 50}/100)-(w/2):y=(${targetH}*${seg.y ?? 50}/100)-(h/2):enable='between(t,${seg.start},${seg.end})'${outputName};`;
                     lastOutput = outputName;
                 });
             }
@@ -494,9 +554,13 @@ ipcMain.handle('export-video', async (event, { assContent, mediaPath, targetW = 
             filterStr += `${lastOutput}subtitles='${filterPath}':fontsdir='${assetsDir}':original_size=${targetW}x${targetH}[outv]`;
 
             args.push('-filter_complex', filterStr);
-            args.push('-map', '[outv]', '-map', `${audioInputIdx}:a`);
+            args.push('-map', '[outv]');
             
-            if (isAudio) {
+            if (audioInputIdx !== -1) {
+                args.push('-map', `${audioInputIdx}:a`);
+            }
+            
+            if (!videoPath && audioPath) {
                 args.push('-shortest');
             }
             

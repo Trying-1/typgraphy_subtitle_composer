@@ -45,6 +45,7 @@ let currentBgImagePath = null;
 let currentBgPosX = 50;
 let currentBgPosY = 50;
 let backgrounds = []; // { id, start, end, path, x, y }
+let videoSegments = []; // { id, path, start, end, x, y, scale, rotation }
 let projectAssets = []; // Array of strings (paths)
 let undoStack = [];
 let redoStack = [];
@@ -63,22 +64,23 @@ let hasUsedSKeyAction = false;
 let hasUsedRKeyAction = false;
 let hasUsedXKeyAction = false;
 let hasUsedYKeyAction = false;
+let isVideoSelected = false;
 let audioEnvelope = null; // Decoded pcm data for reactivity
 const pulseIntensitySlider = document.getElementById('pulse-intensity-slider');
 const pulseIntensityInput = document.getElementById('pulse-intensity');
+let draggingSubtitle = null; // Locked sub being dragged
 
 // DOM Elements
-const loadVideoBtn = document.getElementById('load-video-btn');
 const loadAudioBtn = document.getElementById('load-audio-btn');
 const importSubtitlesBtn = document.getElementById('import-subtitles-btn');
 const clearSubtitlesProjBtn = document.getElementById('clear-subtitles-btn-proj');
-const clearVideoBtn = document.getElementById('clear-video-btn');
 const clearAudioBtn = document.getElementById('clear-audio-btn');
 const exportSrtBtn = document.getElementById('export-srt-btn');
 const exportAssBtn = document.getElementById('export-ass-btn');
 
 const mainVideo = document.getElementById('main-video');
 const videoContainer = document.getElementById('video-container');
+const canvasBg = document.getElementById('canvas-bg');
 const guideV = document.getElementById('guide-v');
 const guideH = document.getElementById('guide-h');
 
@@ -92,8 +94,8 @@ function initJassub() {
     const statusBadge = document.getElementById('wasm-status-badge');
 
     if (jassubInstance) {
-        jassubInstance.destroy();
-        jassubInstance = null;
+        console.log('[DEBUG] JASSUB already initialized. Skipping re-init.');
+        return;
     }
 
     try {
@@ -260,6 +262,7 @@ let projectDefaultFont = 'Arial';
  */
 function getProjectDuration() {
     const wsDur = (wavesurfer && typeof wavesurfer.getDuration === 'function') ? wavesurfer.getDuration() : 0;
+    const vidDur = (mainVideo && !isNaN(mainVideo.duration)) ? mainVideo.duration : 0;
     const lastSub = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.end)) : 0;
     const lastBG = backgrounds.length > 0 ? Math.max(...backgrounds.map(b => b.end)) : 0;
     const lastOverlay = (window.OverlayManager && window.OverlayManager.overlays.length > 0) 
@@ -267,7 +270,7 @@ function getProjectDuration() {
         : 0;
     
     // Default to at least 10 seconds to keep the timeline usable
-    return Math.max(wsDur, lastSub, lastBG, lastOverlay, 10);
+    return Math.max(wsDur, vidDur, lastSub, lastBG, lastOverlay, 10);
 }
 
 /**
@@ -294,7 +297,19 @@ const timelineRuler = document.getElementById('timeline-ruler');
 const markerLayer = document.getElementById('marker-layer');
 const subtitleTrack = document.getElementById('subtitle-track');
 const subtitleTrackContainer = document.getElementById('subtitle-track-container');
+const videoTrack = document.getElementById('video-track');
+const videoTrackContainer = document.getElementById('video-track-container');
 const timelineScrollWrapper = document.getElementById('timeline-scroll-wrapper');
+
+// Global Deselect on clicking empty timeline space
+if (timelineScrollWrapper) {
+    timelineScrollWrapper.addEventListener('mousedown', (e) => {
+        // Only if clicking the wrapper itself (empty space)
+        if (e.target === timelineScrollWrapper || e.target.id === 'timeline-container') {
+            deselectAll();
+        }
+    });
+}
 const subtitleList = document.getElementById('subtitle-list');
 const previewText = document.getElementById('preview-text');
 const previewWrapBox = document.getElementById('preview-wrap-box');
@@ -343,8 +358,6 @@ const renderDetail = document.getElementById('render-detail');
 const closeRenderModalBtn = document.getElementById('close-render-modal-btn');
 const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
-const loadBgImageBtn = document.getElementById('load-bg-image-btn');
-const clearBgImageBtn = document.getElementById('clear-bg-image-btn');
 const backgroundTrack = document.getElementById('background-track');
 const backgroundTrackContainer = document.getElementById('background-track-container');
 const bgPosXSlider = document.getElementById('bg-pos-x');
@@ -364,11 +377,96 @@ const animDurationSlider = document.getElementById('anim-duration-slider');
 const animDurationInput = document.getElementById('anim-duration');
 const animKaraokePop = document.getElementById('anim-karaoke-pop');
 let selectedAssetPath = null;
-const resourceAddAssetsBtn = document.getElementById('resource-add-assets-btn');
+let selectedVideoAssetPath = null;
 const resourceAddColorInput = document.getElementById('resource-add-color-input');
-const resourceClearAssetsBtn = document.getElementById('resource-clear-assets-btn');
+
+// Media Pool State
+let currentResourceSubtab = 'images';
+const mediaPoolImportBtn = document.getElementById('media-pool-import-btn');
+const mediaPoolClearBtn = document.getElementById('media-pool-clear-btn');
+
+// Resource Subtab Switching
+window.switchResourceSubtab = function(tab) {
+    currentResourceSubtab = tab;
+    document.querySelectorAll('.resource-subtab-panel').forEach(p => p.classList.remove('visible'));
+    document.querySelectorAll('.segmented-control .segment-btn').forEach(b => b.classList.remove('active'));
+    
+    if (tab === 'images') {
+        document.getElementById('subtab-images').classList.add('visible');
+        document.getElementById('res-tab-images').classList.add('active');
+        document.getElementById('image-color-import').style.display = 'block';
+    } else {
+        document.getElementById('subtab-videos').classList.add('visible');
+        document.getElementById('res-tab-videos').classList.add('active');
+        document.getElementById('image-color-import').style.display = 'none';
+    }
+};
+
+// Unified Media Pool Listeners
+mediaPoolImportBtn?.addEventListener('click', async () => {
+    if (currentResourceSubtab === 'images') {
+        const filePaths = await ipcRenderer.invoke('open-multiple-bg-images');
+        if (filePaths && filePaths.length > 0) {
+            filePaths.forEach(path => {
+                if (!projectAssets.includes(path)) projectAssets.push(path);
+            });
+            renderProjectAssets();
+            ipcRenderer.invoke('save-project-assets', projectAssets);
+        }
+    } else {
+        if (window.VideoAssetManager) {
+            window.VideoAssetManager.importVideos();
+        }
+    }
+});
+
+mediaPoolClearBtn?.addEventListener('click', () => {
+    const type = currentResourceSubtab === 'images' ? 'image' : 'video';
+    if (confirm(`Clear all ${type} assets from the library?`)) {
+        if (currentResourceSubtab === 'images') {
+            projectAssets = [];
+            renderProjectAssets();
+            ipcRenderer.invoke('save-project-assets', projectAssets);
+        } else {
+            if (window.VideoAssetManager) {
+                window.VideoAssetManager.videoAssets = [];
+                window.VideoAssetManager.renderLibrary();
+                window.VideoAssetManager.save();
+            }
+        }
+    }
+});
+
+window.onVideoAssetSelected = (path) => {
+    selectedVideoAssetPath = path;
+    selectedAssetPath = null;
+    
+    // Clear selection from image grid
+    document.querySelectorAll('.asset-preview').forEach(p => p.classList.remove('selected'));
+    
+    const fileName = path.split(/[\\\/]/).pop();
+    if (assetStatusEl) {
+        assetStatusEl.textContent = `Selected Video: ${fileName}`;
+        assetStatusEl.style.opacity = '1';
+    }
+};
+
+// Also poll for any initial selection that might have happened before renderer loaded
+if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
+    window.onVideoAssetSelected(window.VideoAssetManager.selectedPath);
+}
 const ghostBlock = document.getElementById('ghost-block');
 const importFontBtn = document.getElementById('import-font-btn');
+
+// Initialize Managers
+if (window.VideoTransformManager) {
+    VideoTransformManager.init([
+        'sub-pos-x', 'sub-pos-x-slider',
+        'sub-pos-y', 'sub-pos-y-slider',
+        'sub-scale-input', 'sub-scale-slider',
+        'sub-rotation', 'sub-rotation-slider'
+    ]);
+}
 
 
 // Mouse Interaction Logic
@@ -398,9 +496,31 @@ previewText.addEventListener('mousedown', (e) => {
         hasUsedRKeyAction = true;
         lastMouseX = e.clientX;
     } else {
-        isDraggingText = true;
         const time = wavesurfer.getCurrentTime();
         const activeSub = getActivePrimarySub(time);
+        
+        if (activeSub) {
+            console.log(`[Selection] Primary Click | id: ${activeSub.id} | text: "${activeSub.text}"`);
+            // New Selection Logic: Sync with sidebar/timeline
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                if (selectedSubtitleIds.some(sid => String(sid).trim() === String(activeSub.id).trim())) {
+                    selectedSubtitleIds = selectedSubtitleIds.filter(id => String(id).trim() !== String(activeSub.id).trim());
+                } else {
+                    selectedSubtitleIds.push(activeSub.id);
+                }
+            } else {
+                selectedSubtitleIds = [activeSub.id];
+                if (window.OverlayManager) window.OverlayManager.deselect();
+            }
+            console.log(`[Selection] Direct Selection (Primary) | id: ${activeSub.id} | total: ${selectedSubtitleIds.length}`);
+            onSelectionChanged();
+            syncTimelineHighlights();
+        } else {
+            console.warn(`[Selection] Primary Click | No active sub found under playhead at ${time.toFixed(2)}s`);
+        }
+
+        draggingSubtitle = activeSub; // LOCK TARGET for dragging
+        isDraggingText = true;
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         
@@ -414,6 +534,7 @@ previewText.addEventListener('mousedown', (e) => {
         initialSubX = startX;
         initialSubY = startY;
     }
+    e.stopPropagation();
     e.preventDefault();
 });
 
@@ -492,7 +613,7 @@ document.addEventListener('mousemove', (e) => {
         activeSub.fontSize = newSize;
         subSizeInput.value = Math.round(newSize);
         subSizeSlider.value = Math.round(newSize);
-        updatePreview(wavesurfer.getCurrentTime());
+        updatePreview(wavesurfer.getCurrentTime(), true);
         return;
     }
 
@@ -511,12 +632,13 @@ document.addEventListener('mousemove', (e) => {
         activeSub.rotation = newRot;
         subRotationInput.value = Math.round(newRot);
         subRotationSlider.value = Math.round(newRot);
-        updatePreview(time);
+        updatePreview(time, true);
         return;
     }
 
     // 4. Text Dragging
-    if (isDraggingText) {
+    if (isDraggingText && draggingSubtitle) {
+        const activeSub = draggingSubtitle; // Use the locked drag target
         const rect = videoContainer.getBoundingClientRect();
         
         let mouseDX = (e.clientX - dragStartX) / viewportScale;
@@ -596,7 +718,7 @@ document.addEventListener('mousemove', (e) => {
         if (activeSub) {
             activeSub.x = x;
             activeSub.y = y;
-            updatePreview(time);
+            updatePreview(time, true);
             syncJassub(); 
         }
     } else {
@@ -622,6 +744,7 @@ document.addEventListener('mouseup', () => {
         isScalingText = false;
         isRotatingText = false;
         isPanningCanvas = false;
+        draggingSubtitle = null; // Unbind drag target
         previewViewport.style.cursor = '';
         ipcRenderer.invoke('save-subtitles', subtitles);
     }
@@ -806,7 +929,7 @@ previewViewport.addEventListener('wheel', (e) => {
         if (activeSub) {
             hasUsedYKeyAction = true;
             activeSub.y = Math.max(0, Math.min(1.0, (activeSub.y || 0.5) + (delta / 100)));
-            updatePreview(time);
+            updatePreview(time, true);
             syncJassub();
             // Sync UI
             subPosYInput.value = (activeSub.y * 100).toFixed(1);
@@ -846,31 +969,43 @@ function initWavesurfer() {
         responsive: true,
         normalize: true,
         partialRender: true,
-        fillParent: false,
-        minPxPerSec: Number(zoomSlider.value)
+        minPxPerSec: Number(zoomSlider.value),
+        interact: true
+    });
+    
+    // UI FIX: Prevent Wavesurfer from creating a second horizontal scrollbar
+    wavesurfer.on('ready', () => {
+        const wrapper = wavesurfer.getWrapper();
+        if (wrapper) {
+            wrapper.style.overflowX = 'hidden';
+            const shadowRoot = wrapper.querySelector('div')?.shadowRoot;
+            if (shadowRoot) {
+               const shadowWrapper = shadowRoot.querySelector('div');
+               if (shadowWrapper) shadowWrapper.style.overflowX = 'hidden';
+            }
+        }
     });
     window.wavesurfer = wavesurfer;
 
     wavesurfer.on('timeupdate', (time) => {
         updateTime();
         syncTrackScroll();
-        if (isVideo) {
-            // Update video if difference is significant or if video has stopped
-            if (Math.abs(mainVideo.currentTime - time) > 0.05) {
-                mainVideo.currentTime = time;
-            }
+        if (isVideo || videoSegments.length > 0) {
+            syncMultiSegmentVideo(time);
         }
     });
+
     wavesurfer.on('seeking', (time) => {
-        if (isVideo) {
-            mainVideo.currentTime = time;
+        if (isVideo || videoSegments.length > 0) {
+            syncMultiSegmentVideo(time, true); // Force update on seek
         }
         updateTime();
         syncTrackScroll();
     });
+
     wavesurfer.on('interaction', (time) => {
-        if (isVideo) {
-            mainVideo.currentTime = time;
+        if (isVideo || videoSegments.length > 0) {
+            syncMultiSegmentVideo(time, true);
         }
     });
     wavesurfer.on('ready', () => {
@@ -887,7 +1022,7 @@ function initWavesurfer() {
         playPauseBtn.textContent = '⏸';
         if (isVideo) {
             // Force re-sync on play
-            mainVideo.currentTime = wavesurfer.getCurrentTime();
+            syncMultiSegmentVideo(wavesurfer.getCurrentTime(), true);
             mainVideo.play();
         }
     });
@@ -895,7 +1030,7 @@ function initWavesurfer() {
         playPauseBtn.textContent = '▶';
         if (isVideo) {
             mainVideo.pause();
-            mainVideo.currentTime = wavesurfer.getCurrentTime();
+            syncMultiSegmentVideo(wavesurfer.getCurrentTime(), true);
         }
     });
     wavesurfer.on('scroll', (start, end) => {
@@ -968,9 +1103,23 @@ function renderTimelineRuler() {
     const widthStr = `${width}px`;
     timelineRuler.style.width = widthStr;
     markerLayer.style.width = widthStr;
+    
+    // Resize Track Containers AND Their Inner Tracks
+    if (videoTrack) videoTrack.style.width = widthStr;
+    if (videoTrackContainer) videoTrackContainer.style.width = widthStr;
+    
     subtitleTrack.style.width = widthStr;
+    if (subtitleTrackContainer) subtitleTrackContainer.style.width = widthStr;
+    
     waveformContainer.style.width = widthStr;
+    
     backgroundTrack.style.width = widthStr;
+    const backgroundTrackContainer = document.getElementById('background-track-container');
+    if (backgroundTrackContainer) backgroundTrackContainer.style.width = widthStr;
+
+    // Overlay Track Sync
+    const overlayTrackContainer = document.getElementById('overlay-track-container');
+    if (overlayTrackContainer) overlayTrackContainer.style.width = widthStr;
 
     // Calculate pxPerSec to determine interval
     const pxPerSec = width / duration;
@@ -1023,6 +1172,30 @@ function syncTrackScroll() {
     }
 }
 
+/**
+ * NEW: Smoothly center the timeline on a specific subtitle.
+ */
+function centerTimelineOnSub(sub) {
+    if (!sub) return;
+    const duration = getProjectDuration();
+    if (!duration || duration <= 0) return;
+    
+    const totalWidth = getTimelineWidth();
+    const subPx = (sub.start / duration) * totalWidth;
+    
+    // Use the correctly identified scroll wrapper
+    const containerWidth = timelineScrollWrapper.parentElement.clientWidth;
+    const targetScroll = subPx - (containerWidth / 2);
+    
+    if (timelineScrollWrapper) {
+        // Use smooth behavior if possible, or direct jump for responsiveness
+        timelineScrollWrapper.scrollTo({
+            left: targetScroll,
+            behavior: 'smooth'
+        });
+    }
+}
+
 // Time Formatting (MM:SS.ms)
 function formatTime(seconds) {
     const mins = Math.floor(seconds / 60);
@@ -1048,11 +1221,42 @@ function getActivePrimarySub(time) {
     if (allActiveSubs.length === 0) return null;
     
     // Priority 1: A sub that is currently selected
-    const selectedActive = allActiveSubs.find(s => selectedSubtitleIds.some(sid => String(sid) === String(s.id)));
+    const selectedActive = allActiveSubs.find(s => selectedSubtitleIds.some(sid => String(sid).trim() === String(s.id).trim()));
     if (selectedActive) return selectedActive;
     
     // Priority 2: The chronologically first active sub (default fallback)
     return allActiveSubs[0];
+}
+
+/**
+ * ⚡ NEW: Centralized function to sync timeline visual highlights without re-rendering everything.
+ */
+function syncTimelineHighlights() {
+    const time = wavesurfer.getCurrentTime();
+    const activeSub = getActivePrimarySub(time);
+    
+    // Convert current selection to strings for foolproof comparison
+    const selectedStrings = selectedSubtitleIds.map(sid => String(sid).trim());
+    const selectedBGString = selectedBackgroundId ? String(selectedBackgroundId).trim() : null;
+
+    document.querySelectorAll('.track-block').forEach(block => {
+        const id = block.dataset.id;
+        if (!id) return;
+
+        const id_str = String(id).trim();
+        const isSubSelected = selectedStrings.includes(id_str);
+        const isBGSelected = selectedBGString === id_str;
+        const isVideoSel = isVideoSelected && block.classList.contains('video-block');
+        
+        const isSelected = isSubSelected || isBGSelected || isVideoSel;
+        const isActive = activeSub && String(activeSub.id).trim() === id_str;
+        
+        if (isSelected) block.classList.add('selected');
+        else block.classList.remove('selected');
+        
+        if (isActive) block.classList.add('active');
+        else block.classList.remove('active');
+    });
 }
 
 /**
@@ -1073,12 +1277,21 @@ function getSidebarTargetSub(time) {
  * Syncs UI panels and open Pickers when the subtitle selection changes.
  */
 function onSelectionChanged() {
+    console.log(`[Selection] onSelectionChanged | Selection Count: ${selectedSubtitleIds.length} | First ID: ${selectedSubtitleIds[0]}`);
     renderSubtitleTrack();
     renderSubtitleList();
-    updatePreview(wavesurfer.getCurrentTime());
     
     const time = wavesurfer.getCurrentTime();
     const activeSub = getSidebarTargetSub(time);
+    
+    // 🚀 NEW: Auto-scroll timeline to bring the selection into view
+    if (activeSub && selectedSubtitleIds.length > 0) {
+        centerTimelineOnSub(activeSub);
+    }
+    
+    syncTimelineHighlights();
+    updatePreview(wavesurfer.getCurrentTime());
+    
     if (!activeSub) return;
 
     // Dynamically refresh open Pickers to follow the selection
@@ -1171,10 +1384,22 @@ function applySubStyle(el, sub, currentTime = 0) {
     // 8. Visibility Transition for JASSUB
     // If JASSUB is active, hide HTML visual but keep it interactive.
     if (jassubActive) {
-        el.style.opacity = '0'; 
+        const isSelected = selectedSubtitleIds.some(sid => String(sid) === String(sub.id));
+        el.style.opacity = isSelected ? '1' : '0'; // 🚀 NEW: Make hitbox visible with border if selected
+        
+        if (isSelected) {
+            el.style.outline = '1.5px solid #ffcc00';
+            el.style.outlineOffset = '2px';
+            el.style.backgroundColor = 'rgba(255, 204, 0, 0.1)';
+            el.style.borderRadius = '2px';
+        } else {
+            el.style.outline = 'none';
+            el.style.backgroundColor = 'transparent';
+        }
     } else {
         // Fallback: show HTML at reduced opacity for secondary subs
         el.style.opacity = (el === previewText) ? '1' : '0.4';
+        el.style.outline = 'none';
     }
     
     el.style.pointerEvents = 'auto'; 
@@ -1198,12 +1423,17 @@ function applySubStyle(el, sub, currentTime = 0) {
     }
 }
 
-function updatePreview(time) {
+function updatePreview(time, skipVideoSync = false) {
+    if (isVideo || videoSegments.length > 0) {
+        // If skipVideoSync is true, we still want to update TRANSFORMS in real-time
+        // but skip the potentially jittery currentTime synchronization.
+        syncMultiSegmentVideo(time, false, skipVideoSync);
+    }
+    
     if (window.OverlayManager) {
         window.OverlayManager.currentTime = time;
         window.OverlayManager.renderCanvas(time);
     }
-    // Multi-Track Interaction Layer: Still needed for dragging/selection
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
     const primarySub = getActivePrimarySub(time);
     const secondarySubs = allActiveSubs.filter(s => s !== primarySub);
@@ -1225,20 +1455,27 @@ function updatePreview(time) {
         el.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return; // Only left click
             e.stopPropagation();
+            console.log(`[Selection] Secondary Click | id: ${sub.id} | text: "${sub.text}"`);
+            
             if (e.shiftKey || e.ctrlKey || e.metaKey) {
-                if (selectedSubtitleIds.includes(sub.id)) {
-                    selectedSubtitleIds = selectedSubtitleIds.filter(id => id !== sub.id);
+                if (selectedSubtitleIds.some(sid => String(sid).trim() === String(sub.id).trim())) {
+                    selectedSubtitleIds = selectedSubtitleIds.filter(id => String(id).trim() !== String(sub.id).trim());
+                    console.log(`[Selection] Toggle OFF | Remaining: ${selectedSubtitleIds.length}`);
                 } else {
                     selectedSubtitleIds.push(sub.id);
+                    console.log(`[Selection] Toggle ON | Total: ${selectedSubtitleIds.length}`);
                 }
             } else {
                 selectedSubtitleIds = [sub.id];
+                console.log(`[Selection] Direct Selection (Secondary) | id: ${sub.id}`);
                 if (window.OverlayManager) window.OverlayManager.deselect();
             }
-            renderSubtitleTrack();
-            updatePreview(wavesurfer.getCurrentTime());
-
+            
+            // Consolidate UI updates
+            onSelectionChanged();
+            
             // Seamlessly transfer drag state so they can click-and-drag in one motion
+            draggingSubtitle = sub; // LOCK TARGET
             isDraggingText = true;
             dragStartX = e.clientX;
             dragStartY = e.clientY;
@@ -1254,8 +1491,8 @@ function updatePreview(time) {
             initialSubY = startY;
         });
 
-        // Insert before preview-wrap-box so primary stays on top
-        overlay.insertBefore(el, overlay.firstChild);
+        // Insert at END so secondary subs sit ON TOP of primary (which is the first child)
+        overlay.appendChild(el);
     });
 
     // ⚡ SELECTION PRIORITY: Sidebar follows manual selection (Yellow) first, then playhead (White).
@@ -1288,6 +1525,7 @@ function updatePreview(time) {
         // Background Track Preview Logic - USE THE PASSED TIME PARAMETER
         let activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
         
+        
         // If we are currently dragging something from the library, it acts as a "temporary active bg"
         if (!activeBG && draggingAssetPath) {
              activeBG = { path: draggingAssetPath, x: 50, y: 50 };
@@ -1297,13 +1535,13 @@ function updatePreview(time) {
             if (activeBG.path.startsWith('color:')) {
                 const hex = activeBG.path.split(':')[1];
                 videoContainer.style.backgroundImage = 'none';
-                videoContainer.style.backgroundColor = hex;
+                if (canvasBg) canvasBg.style.backgroundColor = hex;
                 bgPosControls.classList.add('hidden'); // Positioning a solid color doesn't make sense
             } else {
                 videoContainer.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
                 videoContainer.style.backgroundSize = 'cover';
                 videoContainer.style.backgroundPosition = `${activeBG.x}% ${activeBG.y}%`;
-                videoContainer.style.backgroundColor = 'transparent';
+                if (canvasBg) canvasBg.style.backgroundColor = 'transparent';
                 bgPosControls.classList.remove('hidden');
                 
                 // Sync sliders if selected
@@ -1315,12 +1553,21 @@ function updatePreview(time) {
             videoContainer.style.backgroundImage = `url('file://${currentBgImagePath.replace(/\\/g, '/')}')`;
             videoContainer.style.backgroundSize = 'cover';
             videoContainer.style.backgroundPosition = `${currentBgPosX}% ${currentBgPosY}%`;
-            videoContainer.style.backgroundColor = 'transparent';
+            if (canvasBg) canvasBg.style.backgroundColor = 'transparent';
             bgPosControls.classList.remove('hidden');
         } else {
             videoContainer.style.backgroundImage = 'none';
-            videoContainer.style.backgroundColor = globalCanvasColor.substring(0, 7);
+            if (canvasBg) canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
             bgPosControls.classList.add('hidden');
+        }
+
+        // 🚀 NEW: Sync Design Tab to Video Segment if selected
+        if (selectedBackgroundId) {
+            const selectedVideoSeg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+            if (selectedVideoSeg && window.VideoTransformManager) {
+                VideoTransformManager.updateUI(selectedVideoSeg);
+                subPropsPanel.classList.add('visible');
+            }
         }
 
         // ⚡ UI SYNC: Only sync Design Tab sliders if we have an EXPLICIT manual selection
@@ -1399,7 +1646,7 @@ function updatePreview(time) {
             bgPosControls.classList.remove('hidden');
         } else {
              videoContainer.style.backgroundImage = 'none';
-             videoContainer.style.backgroundColor = globalCanvasColor.substring(0, 7);
+             if (canvasBg) canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
              bgPosControls.classList.add('hidden');
         }
 
@@ -1408,18 +1655,7 @@ function updatePreview(time) {
         }
     }
     
-    // Highlight selected blocks in track
-    document.querySelectorAll('.track-block').forEach(block => {
-        const id = block.dataset.id; // Corrected types
-        const isSelected = selectedSubtitleIds.some(sid => String(sid) === String(id));
-        const isActive = activeSub && String(activeSub.id) === String(id);
-        
-        if (isSelected) block.classList.add('selected');
-        else block.classList.remove('selected');
-        
-        if (isActive) block.classList.add('active');
-        else block.classList.remove('active');
-    });
+    syncTimelineHighlights();
 
 
     // 🚀 NEW: Library Highlighting sync
@@ -1474,6 +1710,13 @@ function renderBackgroundTrack() {
     const duration = getProjectDuration();
     const timelineWidth = getTimelineWidth();
     backgroundTrack.style.width = `${timelineWidth}px`;
+    const rowHeight = 40;
+    
+    // Explicit Height Sync with buffer for scrollbar/UI
+    const h = rowHeight + 20;
+    backgroundTrack.style.height = `${h}px`;
+    const bgContainer = document.getElementById('background-track-container');
+    if (bgContainer) bgContainer.style.height = `${h}px`;
 
     backgrounds.forEach((bg, index) => {
         const block = document.createElement('div');
@@ -1605,7 +1848,77 @@ function renderBackgroundTrack() {
     });
 }
 
+function renderVideoTrack() {
+    if (!videoTrack) return;
+    videoTrack.innerHTML = '';
+    
+    // Explicit visibility check: Only show this track if a video background exists
+    if (!currentVideoPath) {
+        videoTrackContainer.style.display = 'none';
+        return;
+    }
+
+    const vidDur = (mainVideo && !isNaN(mainVideo.duration)) ? mainVideo.duration : 0;
+    const wsDur = (wavesurfer && typeof wavesurfer.getDuration === 'function') ? wavesurfer.getDuration() : 0;
+    const mediaDuration = Math.max(vidDur, wsDur);
+
+    if (mediaDuration <= 0) {
+        videoTrackContainer.style.display = 'none';
+        return;
+    }
+    
+    videoTrackContainer.style.display = 'block';
+    const timelineWidth = getTimelineWidth();
+    videoTrack.style.width = `${timelineWidth}px`;
+    
+    const block = document.createElement('div');
+    block.className = 'track-block video-block';
+    
+    // Position 0 to mediaDuration
+    const duration = getProjectDuration();
+    const widthPercent = (vidDur / duration) * 100;
+    block.style.left = '0%';
+    block.style.width = `${widthPercent}%`;
+    block.style.height = '34px'; // Slightly smaller than track for margin
+    block.style.top = '3px';
+    
+    // Label
+    const label = document.createElement('div');
+    label.className = 'track-text';
+    label.style.fontWeight = 'bold';
+    label.textContent = currentVideoPath ? currentVideoPath.split(/[\\/]/).pop() : 'Primary Media';
+    block.appendChild(label);
+    
+    // Duration display
+                 const durSpan = document.createElement('div');
+    durSpan.className = 'track-duration';
+    durSpan.textContent = `${mediaDuration.toFixed(2)}s`;
+    block.appendChild(durSpan);
+    
+    if (isVideoSelected) block.classList.add('selected');
+    
+    block.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deselectAll();
+        isVideoSelected = true;
+        renderVideoTrack();
+        renderSubtitleTrack();
+        if (window.OverlayManager) window.OverlayManager.renderTimeline();
+    });
+
+    videoTrack.appendChild(block);
+
+    // Gutter Label
+    const gutter = document.createElement('div');
+    gutter.className = 'track-gutter-label';
+    gutter.textContent = 'VIDEO';
+    gutter.style.backgroundColor = '#1b263b';
+    gutter.style.color = '#778da9';
+    videoTrack.appendChild(gutter);
+}
+
 function renderSubtitleTrack() {
+    renderVideoTrack();
     subtitleTrack.innerHTML = '';
     
     // Track width and container setup
@@ -1617,6 +1930,11 @@ function renderSubtitleTrack() {
     const maxTrack = subtitles.length > 0 ? Math.max(...subtitles.map(s => s.track ?? 0)) : 0;
     const totalTracks = Math.max(minTrackCount, maxTrack + 1);
     const rowHeight = 40;
+
+    // Explicit Height Sync: Add a buffer row for the "+ Track" button and scrollbar space
+    const h = (totalTracks + 1) * rowHeight;
+    subtitleTrack.style.height = `${h}px`;
+    if (subtitleTrackContainer) subtitleTrackContainer.style.height = `${h}px`;
 
     // Render track gutter labels
     for (let t = 0; t < totalTracks; t++) {
@@ -1657,7 +1975,13 @@ function renderSubtitleTrack() {
 
         const block = document.createElement('div');
         block.className = 'track-block';
-        if (selectedSubtitleIds.includes(sub.id)) block.classList.add('selected');
+        
+        const isSelected = selectedSubtitleIds.some(sid => String(sid).trim() === String(sub.id).trim());
+        if (isSelected) {
+            block.classList.add('selected');
+            // console.log(`[Selection] Marking block yellow in renderSubtitleTrack: ${sub.id}`);
+        }
+
         const currentTime = wavesurfer.getCurrentTime();
         if (currentTime >= sub.start && currentTime <= sub.end) block.classList.add('active');
         block.dataset.id = sub.id;
@@ -2015,26 +2339,6 @@ function showTrackContextMenu(x, y, sub, totalTracks) {
     setTimeout(() => document.addEventListener('mousedown', closeMenu), 10);
 }
 
-// Background Management
-// Multiple Imports via Button
-resourceAddAssetsBtn.addEventListener('click', async () => {
-    console.log('Add Assets button clicked');
-    const filePaths = await ipcRenderer.invoke('open-multiple-bg-images');
-    console.log('IPC open-multiple-bg-images response:', filePaths);
-// ...
-    if (filePaths && filePaths.length > 0) {
-        filePaths.forEach(path => {
-            if (!projectAssets.includes(path)) {
-                projectAssets.push(path);
-            }
-        });
-        console.log('Updated projectAssets:', projectAssets);
-        renderProjectAssets();
-        ipcRenderer.invoke('save-project-assets', projectAssets);
-    } else {
-        console.log('No files selected or dialog canceled');
-    }
-});
 
 // Solid Color Import via Color Picker
 if (resourceAddColorInput) {
@@ -2082,13 +2386,21 @@ assetsList.addEventListener('drop', (e) => {
     }
 });
 
-resourceClearAssetsBtn.addEventListener('click', () => {
-    if (confirm('Clear all project assets from the library?')) {
-        projectAssets = [];
-        renderProjectAssets();
-        ipcRenderer.invoke('save-project-assets', projectAssets);
-    }
-});
+
+function deselectAll() {
+    console.log('[Selection] deselectAll() called');
+    // console.trace(); // Enable if we need to find rogue calls
+    selectedSubtitleIds = [];
+    selectedBackgroundId = null;
+    isVideoSelected = false;
+    if (window.OverlayManager) window.OverlayManager.deselect();
+    
+    // Refresh all tracks to clear highlights
+    renderVideoTrack();
+    renderSubtitleTrack();
+    if (window.OverlayManager) window.OverlayManager.renderTimeline();
+    syncTimelineHighlights();
+}
 
 function renderSubtitleList() {
     subtitleList.innerHTML = '';
@@ -2197,7 +2509,7 @@ let lastTimingSelection = null;
 const waveformContainer = document.getElementById('waveform-container');
 
 // Mapping Drop Listeners for both waveform and tracks
-[waveformContainer, subtitleTrackContainer, backgroundTrackContainer].forEach(container => {
+[waveformContainer, subtitleTrackContainer, backgroundTrackContainer, videoTrackContainer].forEach(container => {
     container.addEventListener('dragenter', (e) => {
         e.preventDefault();
         container.classList.add('drag-over');
@@ -2275,11 +2587,17 @@ const waveformContainer = document.getElementById('waveform-container');
         let dropTime = (totalX / totalWidth) * duration;
         
         const libAssetPath = e.dataTransfer.getData('application/asset-path');
+        const videoAssetPath = e.dataTransfer.getData('application/video-asset-path');
         const osFiles = e.dataTransfer.files;
 
-        console.log('Drop data:', { libAssetPath, osFileCount: osFiles.length });
+        console.log('Drop data:', { libAssetPath, videoAssetPath, osFileCount: osFiles.length });
 
-        if (libAssetPath) {
+        if (videoAssetPath) {
+            console.log('Adding video segment from library:', videoAssetPath);
+            if (typeof addVideoSegmentAtTime === 'function') {
+                addVideoSegmentAtTime(videoAssetPath, dropTime);
+            }
+        } else if (libAssetPath) {
             console.log('Adding single background from library:', libAssetPath);
             // Case 1: Dragging from Library
             addSingleBackgroundAtTime(libAssetPath, dropTime);
@@ -2591,76 +2909,72 @@ function assTimeToSeconds(time) {
 }
 
 // Event Listeners
-loadVideoBtn.addEventListener('click', async () => {
-    const filePath = await ipcRenderer.invoke('open-media-file'); // Still using same generic file picker
-    if (filePath) {
-        loadMedia(filePath);
-    }
-});
 
 loadAudioBtn.addEventListener('click', async () => {
     const filePath = await ipcRenderer.invoke('open-media-file');
     if (filePath) {
-        loadMedia(filePath);
+        loadMedia(filePath, false); // Force Audio
     }
 });
 
 assetAddPlayheadBtn.addEventListener('click', () => {
-    if (selectedAssetPath) {
-        addSingleBackgroundAtTime(selectedAssetPath, wavesurfer.getCurrentTime());
+    // Sync with VideoAssetManager just in case
+    if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
+        selectedVideoAssetPath = window.VideoAssetManager.selectedPath;
+    }
+
+    const playheadTime = wavesurfer.getCurrentTime();
+    if (selectedVideoAssetPath) {
+        if (typeof addVideoSegmentAtTime === 'function') {
+            addVideoSegmentAtTime(selectedVideoAssetPath, playheadTime);
+        }
+    } else if (selectedAssetPath) {
+        addSingleBackgroundAtTime(selectedAssetPath, playheadTime);
     } else {
-        alert('Please select an asset from the list below first.');
+        alert('Please select an image or video from the Media Pool first.');
     }
 });
 
 assetFillBtn.addEventListener('click', () => {
-    if (!selectedAssetPath) {
-        alert('Please select an asset from the list first.');
+    if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
+        selectedVideoAssetPath = window.VideoAssetManager.selectedPath;
+    }
+
+    const path = selectedVideoAssetPath || selectedAssetPath;
+    if (!path) {
+        alert('Please select an image or video from the list first.');
         return;
     }
-    const duration = wavesurfer.getDuration();
+    const duration = getProjectDuration();
     if (!duration) return;
     
-    if (confirm('Fill the entire project timeline with the selected asset? (This will clear existing backgrounds)')) {
-        backgrounds = [{
-            id: Date.now(),
-            start: 0,
-            end: duration,
-            path: selectedAssetPath,
-            x: 50,
-            y: 50
-        }];
-        renderBackgroundTrack();
+    const typeLabel = selectedVideoAssetPath ? 'video' : 'image';
+    if (confirm(`Fill the entire project timeline with the selected ${typeLabel}? (This will clear existing track data)`)) {
+        if (selectedVideoAssetPath) {
+            videoSegments = [{
+                id: Date.now(),
+                start: 0,
+                end: duration,
+                path: selectedVideoAssetPath,
+                x: 50, y: 50, scale: 1.0, rotation: 0
+            }];
+            renderVideoTrack();
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+        } else {
+            backgrounds = [{
+                id: Date.now(),
+                start: 0,
+                end: duration,
+                path: selectedAssetPath,
+                x: 50, y: 50
+            }];
+            renderBackgroundTrack();
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
+        }
         updatePreview(wavesurfer.getCurrentTime());
-        ipcRenderer.invoke('save-backgrounds', backgrounds);
     }
 });
 
-loadBgImageBtn.addEventListener('click', async () => {
-    const filePath = await ipcRenderer.invoke('open-bg-image');
-    if (filePath) {
-        const currentTime = wavesurfer.getCurrentTime();
-        // Add a 0.4 second background at current position
-        const newBG = {
-            id: Date.now(),
-            start: currentTime,
-            end: Math.min(wavesurfer.getDuration(), currentTime + 0.4),
-            path: filePath,
-            x: 50,
-            y: 50
-        };
-        backgrounds.push(newBG);
-        if (!projectAssets.includes(filePath)) {
-            projectAssets.push(filePath);
-            renderProjectAssets();
-            ipcRenderer.invoke('save-project-assets', projectAssets);
-        }
-        currentBgImagePath = null; 
-        renderBackgroundTrack();
-        updatePreview(currentTime);
-        ipcRenderer.invoke('save-backgrounds', backgrounds);
-    }
-});
 
 // Deselection Listener: Click outside blocks to clear
 [timelineContainer, subtitleTrack, backgroundTrack, document.getElementById('overlay-track')].forEach(container => {
@@ -2688,6 +3002,42 @@ loadBgImageBtn.addEventListener('click', async () => {
         }
     });
 });
+
+// Subtitle Timeline Visibility Toggle
+const subTimelineToggle = document.getElementById('sub-timeline-toggle');
+if (subTimelineToggle) {
+    subTimelineToggle.addEventListener('change', (e) => {
+        const subtitleContainer = document.getElementById('subtitle-track-container');
+        if (subtitleContainer) {
+            if (e.target.checked) subtitleContainer.classList.remove('collapsed-track');
+            else subtitleContainer.classList.add('collapsed-track');
+        }
+    });
+}
+
+// Overlay Timeline Visibility Toggle
+const overlayTimelineToggle = document.getElementById('overlay-timeline-toggle');
+if (overlayTimelineToggle) {
+    overlayTimelineToggle.addEventListener('change', (e) => {
+        const container = document.getElementById('overlay-track-container');
+        if (container) {
+            if (e.target.checked) container.classList.remove('collapsed-track');
+            else container.classList.add('collapsed-track');
+        }
+    });
+}
+
+// Video Timeline Visibility Toggle
+const videoTimelineToggle = document.getElementById('video-timeline-toggle');
+if (videoTimelineToggle) {
+    videoTimelineToggle.addEventListener('change', (e) => {
+        const container = document.getElementById('video-track-container');
+        if (container) {
+            if (e.target.checked) container.classList.remove('collapsed-track');
+            else container.classList.add('collapsed-track');
+        }
+    });
+}
 
 // MACRO: Staircase Stack (Inverted Accumulation)
 const macroStaircaseBtn = document.getElementById('macro-staircase-btn');
@@ -2742,17 +3092,6 @@ if (macroStaircaseBtn) {
     macroStaircaseBtn.addEventListener('click', applyStaircaseStack);
 }
 
-clearBgImageBtn.addEventListener('click', () => {
-    if (confirm('Clear all background images from the timeline?')) {
-        pushToHistory();
-        backgrounds = [];
-        selectedBackgroundId = null;
-        currentBgImagePath = null;
-        renderBackgroundTrack();
-        updatePreview(wavesurfer.getCurrentTime());
-        ipcRenderer.invoke('save-backgrounds', backgrounds);
-    }
-});
 
 bgPosXSlider.addEventListener('input', (e) => {
     const val = parseInt(e.target.value);
@@ -2797,23 +3136,6 @@ clearSubtitlesProjBtn?.addEventListener('click', () => {
     clearSubtitlesBtn.click();
 });
 
-clearVideoBtn?.addEventListener('click', () => {
-    if (confirm('Unload current video?')) {
-        currentVideoPath = null;
-        mainVideo.src = '';
-        mainVideo.classList.remove('visible');
-        isVideo = false;
-        initJassub(); // Re-init to blank
-        updateProjectFilesUI();
-        ipcRenderer.invoke('save-project-paths', {
-            video: null,
-            audio: currentAudioPath,
-            subtitles: currentSubPath
-        });
-        // Clear legacy lastFile to prevent resurrection on reload
-        ipcRenderer.invoke('save-last-file', null);
-    }
-});
 
 clearAudioBtn?.addEventListener('click', () => {
     if (confirm('Unload current audio?')) {
@@ -2849,6 +3171,7 @@ zoomSlider.addEventListener('input', (e) => {
     
     // Explicitly update all width-dependent components
     renderTimelineRuler();
+    renderVideoTrack();
     renderSubtitleTrack();
     if (window.OverlayManager) window.OverlayManager.renderTimeline();
     syncTrackScroll();
@@ -3011,7 +3334,9 @@ function renderProjectAssets() {
         };
 
         window.OverlayManager.onDeselect = () => {
-            selectedSubtitleIds = [];
+            // Selected subtitle IDs should NOT be cleared here, 
+            // as we often deselect overlays specifically to select a subtitle.
+            // Global clearing is handled by deselectAll() in renderer.js.
             renderSubtitleList();
             renderSubtitleTrack();
         };
@@ -3049,12 +3374,19 @@ function renderProjectAssets() {
         div.onclick = () => {
             console.log('Asset selected:', fileName);
             selectedAssetPath = path;
+            selectedVideoAssetPath = null;
+            
+            // Clear video selection in VideoAssetManager if it has its own UI state
+            if (window.VideoAssetManager) {
+                window.VideoAssetManager.selectedPath = null;
+                document.querySelectorAll('.video-asset-item').forEach(el => el.classList.remove('selected'));
+            }
             
             // UI Feedback
             document.querySelectorAll('.asset-preview').forEach(p => p.classList.remove('selected'));
             div.classList.add('selected');
             
-            assetStatusEl.textContent = `Selected: ${fileName.substring(0, 15)}...`;
+            assetStatusEl.textContent = `Selected Image: ${fileName.substring(0, 15)}...`;
             assetStatusEl.style.opacity = '1';
         };
         
@@ -3286,6 +3618,7 @@ window.addEventListener('keydown', (e) => {
 
     // NEW: Backspace/Delete to Remove Selected Segments
     if ((e.key === 'Backspace' || e.key === 'Delete') && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        
         const hasOverlaySelected = window.OverlayManager && window.OverlayManager.selectedId;
         
         if (selectedSubtitleIds.length > 0 || selectedBackgroundId || hasOverlaySelected) {
@@ -3301,8 +3634,17 @@ window.addEventListener('keydown', (e) => {
                 ipcRenderer.invoke('save-subtitles', subtitles);
             }
             
-            // 2. Handle Backgrounds
+            // 2. Handle Backgrounds & Video Segments
             if (selectedBackgroundId) {
+                // Check video track first
+                const initialVidLen = videoSegments.length;
+                videoSegments = videoSegments.filter(seg => seg.id !== selectedBackgroundId);
+                if (videoSegments.length < initialVidLen) {
+                    renderVideoTrack();
+                    ipcRenderer.invoke('save-video-segments', videoSegments);
+                }
+                
+                // Then image backgrounds
                 backgrounds = backgrounds.filter(bg => bg.id !== selectedBackgroundId);
                 selectedBackgroundId = null;
                 renderBackgroundTrack();
@@ -3742,10 +4084,12 @@ exportVideoBtn.addEventListener('click', async () => {
     try {
         const result = await ipcRenderer.invoke('export-video', { 
             assContent, 
-            mediaPath: currentMediaPath,
+            videoPath: currentVideoPath,
+            audioPath: currentAudioPath,
             targetW, targetH,
             canvasColor: globalCanvasColor,
             backgrounds: backgrounds,
+            videoSegments: videoSegments,
             overlays: window.OverlayManager ? window.OverlayManager.overlays : []
         });
         
@@ -4026,36 +4370,34 @@ function renderRecentColors() {
 
 // Other Property Inputs (Batch Support)
 [subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop, pulseIntensitySlider, pulseIntensityInput].forEach(input => {
-    input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
+        input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
         const time = wavesurfer.getCurrentTime();
         const val = input.value;
         const checked = input.checked;
         
-        // 1. Instant UI Sync
+        // 1. Instant UI Sync (Visual Mirroring)
         if (input === subSizeSlider) subSizeInput.value = val;
         if (input === subSizeInput) subSizeSlider.value = val;
         if (input === subRotationSlider) subRotationInput.value = val;
         if (input === subRotationInput) subRotationSlider.value = val;
-        if (input === subWrapSlider) subWrapInput.value = val;
-        if (input === subWrapInput) subWrapSlider.value = val;
-        if (input === subShadowX) subShadowXInput.value = val;
-        if (input === subShadowXInput) subShadowX.value = val;
-        if (input === subShadowY) subShadowYInput.value = val;
-        if (input === subShadowYInput) subShadowY.value = val;
-        if (input === subShadowBlur) subShadowBlurInput.value = val;
-        if (input === subShadowBlurInput) subShadowBlur.value = val;
-        if (input === animDurationSlider) animDurationInput.value = val;
-        if (input === animDurationInput) animDurationSlider.value = val;
         if (input === subPosXSlider) subPosXInput.value = parseFloat(val).toFixed(1);
         if (input === subPosXInput) subPosXSlider.value = val;
         if (input === subPosYSlider) subPosYInput.value = parseFloat(val).toFixed(1);
         if (input === subPosYInput) subPosYSlider.value = val;
         if (input === subScaleSlider) subScaleInput.value = val;
-        else if (input === pulseIntensitySlider) pulseIntensityInput.value = val;
-        else if (input === pulseIntensityInput) pulseIntensitySlider.value = val;
         if (input === subScaleInput) subScaleSlider.value = val;
 
-        // 1. Update Overlay if focused (Capture First)
+        // 2. Route to Active Target
+        // Video Target (Takes Precedence in Design Tab when selected)
+        if (selectedBackgroundId && window.VideoTransformManager) {
+            const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+            if (seg) {
+                VideoTransformManager.applyTransform(input, seg);
+                return; // Captured by Video Manager
+            }
+        }
+
+        // Overlay Target
         if (window.OverlayManager && window.OverlayManager.selectedId) {
             const ovId = window.OverlayManager.selectedId;
             const props = {};
@@ -4097,8 +4439,12 @@ function renderRecentColors() {
         }
     });
 
-    input.addEventListener('change', () => {
-        ipcRenderer.invoke('save-subtitles', subtitles);
+        input.addEventListener('change', () => {
+        if (selectedBackgroundId) {
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+        } else {
+            ipcRenderer.invoke('save-subtitles', subtitles);
+        }
     });
 });
 
@@ -4228,7 +4574,22 @@ resetRotationBtn.addEventListener('click', () => {
         return;
     }
 
-    // 2. Strict Subtitle Selection
+    // 2. Video/Background Target
+    if (selectedBackgroundId) {
+        const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+        if (seg) {
+            pushToHistory();
+            seg.rotation = 0;
+            subRotationInput.value = 0;
+            subRotationSlider.value = 0;
+            updatePreview(time);
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
+        }
+        return;
+    }
+
+    // 3. Strict Subtitle Selection
     if (selectedSubtitleIds.length > 0) {
         pushToHistory();
         selectedSubtitleIds.forEach(id => {
@@ -4255,7 +4616,22 @@ resetScaleBtn.addEventListener('click', () => {
         return;
     }
 
-    // 2. Strict Subtitle Selection
+    // 2. Video/Background Target
+    if (selectedBackgroundId) {
+        const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+        if (seg) {
+            pushToHistory();
+            seg.scale = 1.0;
+            subScaleInput.value = 100;
+            subScaleSlider.value = 100;
+            updatePreview(time);
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
+        }
+        return;
+    }
+
+    // 3. Strict Subtitle Selection
     if (selectedSubtitleIds.length > 0) {
         pushToHistory();
         selectedSubtitleIds.forEach(id => {
@@ -4282,7 +4658,22 @@ resetPosXBtn.addEventListener('click', () => {
         return;
     }
 
-    // 2. Strict Subtitle Selection
+    // 2. Video/Background Target
+    if (selectedBackgroundId) {
+        const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+        if (seg) {
+            pushToHistory();
+            seg.x = 50;
+            subPosXInput.value = "50.0";
+            subPosXSlider.value = 50;
+            updatePreview(time);
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
+        }
+        return;
+    }
+
+    // 3. Strict Subtitle Selection
     if (selectedSubtitleIds.length > 0) {
         pushToHistory();
         selectedSubtitleIds.forEach(id => {
@@ -4309,7 +4700,22 @@ resetPosYBtn.addEventListener('click', () => {
         return;
     }
 
-    // 2. Strict Subtitle Selection
+    // 2. Video/Background Target
+    if (selectedBackgroundId) {
+        const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+        if (seg) {
+            pushToHistory();
+            seg.y = 50;
+            subPosYInput.value = "50.0";
+            subPosYSlider.value = 50;
+            updatePreview(time);
+            ipcRenderer.invoke('save-video-segments', videoSegments);
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
+        }
+        return;
+    }
+
+    // 3. Strict Subtitle Selection
     if (selectedSubtitleIds.length > 0) {
         pushToHistory();
         selectedSubtitleIds.forEach(id => {
@@ -4516,8 +4922,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.OverlayManager.load(config.mgOverlays);
     }
     if (config) {
-        if (config.lastFile) {
-            loadMedia(config.lastFile);
+        // Preference for split paths if they exist
+        if (config.projectPaths) {
+            currentVideoPath = config.projectPaths.video || '';
+            currentAudioPath = config.projectPaths.audio || '';
+            currentSubPath = config.projectPaths.subtitles || '';
+            
+            if (currentVideoPath) await loadMedia(currentVideoPath, true);
+            if (currentAudioPath) await loadMedia(currentAudioPath, false);
+            
+            if (config.videoAssets && window.VideoAssetManager) {
+                window.VideoAssetManager.load(config.videoAssets);
+            }
+            
+            updateProjectFilesUI();
+        } else if (config.lastFile) {
+            // Legacy fallback
+            await loadMedia(config.lastFile, true);
         }
         if (config.lastFont) {
             // Font selector removed
@@ -4547,13 +4968,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             projectAssets = config.projectAssets;
             renderProjectAssets();
         }
+        if (config.videoSegments) {
+            videoSegments = config.videoSegments;
+            if (videoSegments.length > 0) isVideo = true;
+            renderVideoTrack();
+        }
         if (config.backgrounds) {
             backgrounds = config.backgrounds;
             // Backgrounds will be rendered when wavesurfer is ready (since it needs duration)
         }
         if (config.projectPaths) {
-            currentVideoPath = config.projectPaths.video || '';
-            currentAudioPath = config.projectPaths.audio || '';
+            // Paths already handled above for media loading
             currentSubPath = config.projectPaths.subtitles || '';
             updateProjectFilesUI();
         }
@@ -4699,26 +5124,48 @@ function renderFontChips() {
 }
 
 
-async function loadMedia(filePath) {
+async function loadMedia(filePath, forceSilentVideo = true) {
     const ext = filePath.split('.').pop().toLowerCase();
     const videoExtensions = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
+    const isActuallyVideo = videoExtensions.includes(ext);
     
-    isVideo = videoExtensions.includes(ext);
-    
-    if (isVideo) {
+    if (isActuallyVideo) {
+        console.log('[DEBUG] Loading Video Substrate:', filePath);
         mainVideo.src = `file://${filePath}`;
+        mainVideo.load(); // Force load metadata
         mainVideo.classList.add('visible');
-        mainVideo.muted = true; // Mute video to let Wavesurfer handle audio
+        mainVideo.style.display = 'block'; // Direct enforcement
+        mainVideo.muted = true; 
         currentVideoPath = filePath;
+        isVideo = true;
+        
+        if (!forceSilentVideo) {
+            wavesurfer.load(filePath);
+        } else {
+            console.log('[DEBUG] Loading video as silent background substrate');
+        }
     } else {
-        mainVideo.src = '';
-        mainVideo.classList.remove('visible');
+        console.log('[DEBUG] Loading Standalone Audio:', filePath);
+        // Explicit Audio Load
+        wavesurfer.load(filePath);
         currentAudioPath = filePath;
+        // DO NOT set isVideo = false here; we might have a video background active
+        // If we have a video background, ensure it remains visible
+        if (currentVideoPath) {
+            mainVideo.classList.add('visible');
+            mainVideo.style.display = 'block';
+            isVideo = true;
+        }
     }
     
-    wavesurfer.load(filePath);
     currentMediaPath = filePath;
     updateProjectFilesUI();
+
+    // Trigger timeline refresh to catch new duration
+    renderTimelineRuler();
+    renderVideoTrack();
+    renderSubtitleTrack();
+    if (window.OverlayManager) window.OverlayManager.renderTimeline();
 }
 
 function updateProjectFilesUI() {
@@ -4736,6 +5183,302 @@ function updateProjectFilesUI() {
         audio: currentAudioPath,
         subtitles: currentSubPath
     });
+}
+
+function createVideoBlock(seg, widthPercent) {
+    const block = document.createElement('div');
+    block.className = 'track-block video-block';
+    block.dataset.id = seg.id;
+    const isSelected = selectedBackgroundId === seg.id;
+    if (isSelected) block.classList.add('selected');
+    
+    const duration = getProjectDuration();
+    const startPercent = (seg.start / duration) * 100;
+    const trackIndex = seg.track || 0;
+    const rowHeight = 40;
+    
+    block.style.left = `${startPercent}%`;
+    block.style.width = `${widthPercent}%`;
+    block.style.height = '34px';
+    block.style.top = `${trackIndex * rowHeight + 3}px`;
+    
+    const label = document.createElement('div');
+    label.className = 'track-text';
+    label.style.fontWeight = 'bold';
+    label.textContent = seg.path.split(/[\\/]/).pop();
+    block.appendChild(label);
+    
+    const durSpan = document.createElement('div');
+    durSpan.className = 'track-dur';
+    durSpan.textContent = `${(seg.end - seg.start).toFixed(1)}s`;
+    block.appendChild(durSpan);
+
+    // Resize Handles
+    const leftHandle = document.createElement('div');
+    leftHandle.className = 'resize-handle handle-left';
+    const rightHandle = document.createElement('div');
+    rightHandle.className = 'resize-handle handle-right';
+    block.appendChild(leftHandle);
+    block.appendChild(rightHandle);
+
+    let isResizing = false;
+    let isDragging = false;
+    let handleType = null;
+    let startX, startY, startLeft, startWidth, startTrack;
+
+    const onMouseDown = (e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        
+        deselectAll();
+        selectedBackgroundId = seg.id;
+        isVideoSelected = true;
+        renderVideoTrack();
+        
+        startX = e.clientX;
+        startY = e.clientY;
+        startLeft = parseFloat(block.style.left);
+        startWidth = parseFloat(block.style.width);
+        startTrack = seg.track || 0;
+        
+        if (e.target.classList.contains('resize-handle')) {
+            isResizing = true;
+            handleType = e.target.classList.contains('handle-left') ? 'left' : 'right';
+        } else {
+            isDragging = true;
+        }
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+    };
+
+    const onMouseMove = (e) => {
+        const dx = e.clientX - startX;
+        const containerWidth = videoTrack.offsetWidth;
+        const dxPercent = (dx / containerWidth) * 100;
+
+        if (isResizing) {
+            if (handleType === 'left') {
+                const newLeft = Math.max(0, startLeft + dxPercent);
+                const newWidth = startWidth - (newLeft - startLeft);
+                if (newWidth > 0.1) {
+                    block.style.left = `${newLeft}%`;
+                    block.style.width = `${newWidth}%`;
+                    seg.start = (newLeft / 100) * duration;
+                }
+            } else {
+                const newWidth = Math.max(0.1, startWidth + dxPercent);
+                block.style.width = `${newWidth}%`;
+                seg.end = seg.start + (newWidth / 100) * duration;
+            }
+        } else if (isDragging) {
+            const newLeft = Math.max(0, startLeft + dxPercent);
+            block.style.left = `${newLeft}%`;
+            const blockDur = seg.end - seg.start;
+            seg.start = (newLeft / 100) * duration;
+            seg.end = seg.start + blockDur;
+
+            // Vertical Track Dragging
+            const dy = e.clientY - startY;
+            const rowHeight = 40;
+            const trackDelta = Math.round(dy / rowHeight);
+            seg.track = Math.max(0, startTrack + trackDelta);
+            block.style.top = `${seg.track * rowHeight + 3}px`;
+        }
+        
+        durSpan.textContent = `${(seg.end - seg.start).toFixed(1)}s`;
+        updatePreview(wavesurfer.getCurrentTime());
+    };
+
+    const onMouseUp = () => {
+        isDragging = false;
+        isResizing = false;
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+        ipcRenderer.invoke('save-video-segments', videoSegments);
+        renderVideoTrack(); // Snap to final position
+    };
+
+    block.addEventListener('mousedown', onMouseDown);
+
+    return block;
+}
+
+function addVideoSegmentAtTime(path, targetTime) {
+    const duration = getProjectDuration();
+    const desiredDuration = parseFloat(document.getElementById('asset-default-dur')?.value) || 3.0;
+    
+    videoSegments.push({
+        id: Date.now() + Math.random(),
+        start: targetTime,
+        end: Math.min(duration, targetTime + desiredDuration),
+        path: path,
+        x: 50, y: 50,
+        scale: 1.0,
+        rotation: 0,
+        track: 0 // Default to first video track
+    });
+    
+    videoSegments.sort((a,b) => a.start - b.start);
+    isVideo = true;
+    renderVideoTrack();
+    // Persist video segments along with other paths if possible, or separately
+    ipcRenderer.invoke('save-video-segments', videoSegments);
+}
+
+function renderVideoTrack() {
+    if (!videoTrack) return;
+    videoTrack.innerHTML = '';
+    
+    if (!currentVideoPath && videoSegments.length === 0) {
+        videoTrackContainer.style.display = 'none';
+        return;
+    }
+    
+    videoTrackContainer.style.display = 'block';
+    const timelineWidth = getTimelineWidth();
+    videoTrack.style.width = `${timelineWidth}px`;
+    const projDuration = getProjectDuration();
+    const rowHeight = 40;
+
+    // Calculate needed tracks
+    const maxTrack = videoSegments.length > 0 ? Math.max(...videoSegments.map(s => s.track || 0)) : 0;
+    const totalTracks = Math.max(1, maxTrack + 1);
+    
+    // Sync container height
+    const h = totalTracks * rowHeight + 10;
+    videoTrack.style.height = `${h}px`;
+    videoTrackContainer.style.height = `${h}px`;
+
+    // Render Rows & Labels
+    for (let t = 0; t < totalTracks; t++) {
+        const label = document.createElement('div');
+        label.className = 'ov-track-label'; // Reuse overlay label styling
+        label.textContent = `V${t + 1}`;
+        label.style.top = `${t * rowHeight}px`;
+        label.style.zIndex = '5';
+        videoTrack.appendChild(label);
+
+        const row = document.createElement('div');
+        row.className = 'ov-track-row'; // Reuse overlay row styling
+        row.style.top = `${t * rowHeight}px`;
+        row.style.height = `${rowHeight}px`;
+        videoTrack.appendChild(row);
+    }
+
+    // 1. Render Legacy/Primary Video (if no segments exist)
+    if (videoSegments.length === 0 && currentVideoPath) {
+        const vidDur = (mainVideo && !isNaN(mainVideo.duration)) ? mainVideo.duration : 0;
+        const widthPercent = (vidDur / projDuration) * 100;
+        const block = createVideoBlock({ id: 'primary-media', path: currentVideoPath, start: 0, end: vidDur, track: 0 }, widthPercent);
+        videoTrack.appendChild(block);
+    }
+
+    // 2. Render Multi-Segments
+    videoSegments.sort((a, b) => a.start - b.start).forEach(seg => {
+        const widthPercent = ((seg.end - seg.start) / projDuration) * 100;
+        const block = createVideoBlock(seg, widthPercent);
+        videoTrack.appendChild(block);
+    });
+
+    const gutter = document.createElement('div');
+    gutter.className = 'track-gutter-label';
+    gutter.textContent = 'VIDEO';
+    gutter.style.backgroundColor = '#1b263b';
+    gutter.style.color = '#778da9';
+    gutter.style.bottom = '0';
+    videoTrack.appendChild(gutter);
+}
+
+function syncMultiSegmentVideo(time, force = false, transformsOnly = false) {
+    if (!mainVideo) return;
+
+    // Find topmost segment under playhead
+    const activeSegments = videoSegments.filter(s => time >= s.start && time <= s.end);
+    const seg = activeSegments.length > 0 ? activeSegments.sort((a,b) => (a.track || 0) - (b.track || 0))[0] : null;
+
+    if (seg) {
+        if (!transformsOnly) {
+            // Robust path handling for Linux/Electron
+            const rawPath = seg.path.replace(/\\/g, '/');
+            
+            // Simpler reliable comparison
+            const currentSrc = mainVideo.currentSrc || mainVideo.src || '';
+            const isNewSrc = !currentSrc.includes(rawPath.split('/').pop());
+
+            if (isNewSrc) {
+                console.log('[VideoSync] Switching segment source:', rawPath);
+                mainVideo.src = `file://${rawPath}`;
+                mainVideo.load();
+                
+                // Force first frame
+                mainVideo.currentTime = time - seg.start;
+            }
+
+            const relativeTime = time - seg.start;
+            const drift = Math.abs(mainVideo.currentTime - relativeTime);
+            const threshold = (wavesurfer.isPlaying() && !force) ? 0.3 : 0.01;
+
+            if (drift > threshold || isNewSrc || force) {
+                mainVideo.currentTime = relativeTime;
+            }
+        }
+
+        // Ensure visibility and playback state
+        mainVideo.style.display = 'block';
+        mainVideo.classList.add('visible');
+        mainVideo.muted = true; // Mute video segment audio as requested
+        
+        // 🚀 NEW: Apply CSS Transforms from segment data
+        const vX = seg.x ?? 50;
+        const vY = seg.y ?? 50;
+        const vScale = seg.scale ?? 1.0;
+        const vRot = seg.rotation ?? 0;
+        
+        mainVideo.style.position = 'absolute';
+        mainVideo.style.left = `${vX}%`;
+        mainVideo.style.top = `${vY}%`;
+        mainVideo.style.transform = `translate(-50%, -50%) scale(${vScale}) rotate(${vRot}deg)`;
+        mainVideo.style.transformOrigin = 'center center';
+
+        if (wavesurfer.isPlaying()) {
+            if (mainVideo.paused) mainVideo.play().catch(e => {});
+        } else {
+            if (!mainVideo.paused) mainVideo.pause();
+        }
+    } else if (currentVideoPath) {
+        if (!transformsOnly) {
+            // Fallback to legacy path
+            const normalizedPath = currentVideoPath.replace(/\\/g, '/');
+            const isNewSrc = !mainVideo.src.endsWith(normalizedPath);
+
+            if (isNewSrc) {
+                mainVideo.src = `file://${normalizedPath}`;
+                mainVideo.load();
+            }
+
+            const drift = Math.abs(mainVideo.currentTime - time);
+            const threshold = (wavesurfer.isPlaying() && !force) ? 0.3 : 0.01;
+
+            if (drift > threshold || isNewSrc || force) {
+                mainVideo.currentTime = time;
+            }
+        }
+        mainVideo.style.display = 'block';
+        mainVideo.classList.add('visible');
+        
+        // Apply transforms even to legacy video (default values usually)
+        mainVideo.style.position = 'absolute';
+        mainVideo.style.left = `50%`;
+        mainVideo.style.top = `50%`;
+        mainVideo.style.transform = `translate(-50%, -50%) scale(1.0) rotate(0deg)`;
+        mainVideo.style.transformOrigin = 'center center';
+    } else {
+        // Blank state
+        if (!mainVideo.paused) mainVideo.pause();
+        mainVideo.style.display = 'none';
+        mainVideo.classList.remove('visible');
+    }
 }
 
 importFontBtn.addEventListener('click', async () => {

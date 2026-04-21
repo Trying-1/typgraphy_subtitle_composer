@@ -98,22 +98,24 @@ body {
     user-select: none;
 }
 
-.safe-area-guide {
+.canvas-bg {
     position: absolute;
-    top: 5%;
-    left: 10%;
-    right: 10%;
-    bottom: 5%;
-    border: 1px dashed rgba(255, 255, 255, 0.2);
-    pointer-events: none;
-    z-index: 10;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
 }
 
 .main-video {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: none;
+    z-index: 2;
 }
 
 .jassub-canvas {
@@ -170,7 +172,7 @@ body {
     width: 100%;
     height: 100%;
     pointer-events: none;
-    z-index: 10;
+    z-index: 20; /* High enough to be over JASSUB */
 }
 
 #preview-text {
@@ -534,7 +536,7 @@ input[type=number]::-webkit-outer-spin-button {
     flex-direction: column;
     flex: 1;
     position: relative;
-    overflow: visible;
+    overflow: hidden; /* Contain the scroll wrapper */
 }
 
 .timeline-scroll-wrapper {
@@ -542,9 +544,10 @@ input[type=number]::-webkit-outer-spin-button {
     display: flex;
     flex-direction: column;
     width: 100%;
+    height: 100%; /* Fill container */
     overflow-x: auto;
-    overflow-y: visible;
-    padding-right: 250px; /* The Global Timeline Tail - ensures end-of-clip diamonds are visible */
+    overflow-y: auto; /* Enable vertical scroll */
+    padding-right: 250px; 
     box-sizing: border-box;
 }
 
@@ -553,15 +556,18 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .timeline-ruler, #waveform-container, .subtitle-track-container, .marker-layer {
-    width: auto;
+    width: 100%;
     min-width: 100%;
+    overflow: hidden; /* Ensure only the main scroll wrapper handles horizontal scroll */
 }
 
 .timeline-ruler {
     height: 20px;
     background-color: #1a1a1a;
     border-bottom: 1px solid #333;
-    position: relative;
+    position: sticky;
+    top: 0;
+    z-index: 100;
     min-width: 100%;
 }
 
@@ -630,6 +636,27 @@ input[type=number]::-webkit-outer-spin-button {
     border-bottom: 1px solid #333;
 }
 
+.video-track-container {
+    background-color: #0d1b2a;
+    border-bottom: 2px solid #1b263b;
+}
+
+.track-block.video-block {
+    background: linear-gradient(90deg, #8b5cf6 0%, #7c3aed 100%);
+    border: 1px solid #a78bfa;
+    border-radius: 4px;
+    color: white;
+    font-size: 10px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.track-block.video-block:hover {
+    background: linear-gradient(90deg, #a78bfa 0%, #8b5cf6 100%);
+}
+
 .bg-track-container {
     background-color: #0b0b0b;
     border-bottom-color: #222;
@@ -651,7 +678,7 @@ input[type=number]::-webkit-outer-spin-button {
 .track-block {
     position: absolute;
     height: 34px;
-    background-color: #667eea;
+    background: linear-gradient(90deg, #3b82f6 0%, #2563eb 100%);
     border-radius: 4px;
     color: white;
     font-size: 10px;
@@ -659,7 +686,7 @@ input[type=number]::-webkit-outer-spin-button {
     overflow: visible;
     white-space: nowrap;
     cursor: move;
-    border: 1px solid #764ba2;
+    border: 1px solid #1d4ed8;
     z-index: 10;
     user-select: none;
     display: flex;
@@ -742,7 +769,7 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .track-block:hover {
-    background-color: #764ba2;
+    background: linear-gradient(90deg, #60a5fa 0%, #3b82f6 100%);
 }
 
 /* Base Active (White) - follows playhead */
@@ -798,7 +825,7 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 #waveform {
-    width: auto;
+    width: 100%;
     min-width: 100%;
 }
 
@@ -1137,21 +1164,7 @@ input[type=number]::-webkit-outer-spin-button {
     background-color: #1a1a1a;
     border-radius: 6px;
     padding: 8px;
-    overflow: hidden;
     border-right: 1px solid #333;
-}
-
-.bottom-pane {
-    height: 140px; /* Compact timeline strip */
-    flex: 0 0 140px;
-    background-color: #111;
-    padding: 0;
-    border-top: 2px solid #333;
-}
-
-#timeline-container {
-    width: 100%;
-    height: 100%;
 }
 
 .tab-header {
@@ -1523,9 +1536,103 @@ input[type=number]::-webkit-outer-spin-button {
 
 .asset-preview.active-on-timeline {
     border-color: #ffd700;
-    box-shadow: 0 0 15px rgba(255, 215, 0, 0.5);
+    box-shadow: 0 0 15px rgba(255, 215, 0, 0.4);
     transform: scale(1.05);
     z-index: 5;
+}
+
+.video-asset-item {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #000;
+    border: 2px solid #333;
+    cursor: grab;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.video-asset-item:hover {
+    border-color: #6366f1;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+}
+
+.video-asset-item video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none; /* Let the container handle clicks/drags */
+    filter: brightness(0.85);
+}
+
+.video-asset-item:hover video {
+    filter: brightness(1);
+}
+
+.video-duration-badge {
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font-size: 9px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+}
+
+.video-asset-item.selected {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 2px #6366f1;
+}
+
+.resource-subtab-panel {
+    display: none;
+    animation: fadeIn 0.2s ease-out;
+}
+
+.resource-subtab-panel.visible {
+    display: block;
+}
+
+.segment-btn {
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity: 0.7;
+}
+
+.segment-btn:hover {
+    opacity: 1;
+    background: rgba(255,255,255,0.05);
+}
+
+.segment-btn.active {
+    opacity: 1;
+    background: #4f46e5 !important;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.media-pool-toolbar .btn {
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 500;
+}
+
+.media-pool-toolbar .btn.danger {
+    background: rgba(239, 68, 68, 0.1);
+    color: #ef4444;
+    border: 1px solid rgba(239, 68, 68, 0.2);
+}
+
+.media-pool-toolbar .btn.danger:hover {
+    background: #ef4444;
+    color: #fff;
 }
 
 
@@ -1893,7 +2000,7 @@ input[type=number]::-webkit-outer-spin-button {
 
 /* Multi-Track: Gutter Labels */
 .track-gutter-label {
-    position: absolute;
+    position: sticky;
     left: 0;
     width: 28px;
     display: flex;
@@ -2610,9 +2717,9 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .ov-track-label {
-    position: absolute;
+    position: sticky;
     left: 0;
-    width: 30px;
+    width: 28px;
     height: 100%;
     background: #252525;
     border-right: 1px solid #444;
@@ -2636,8 +2743,8 @@ input[type=number]::-webkit-outer-spin-button {
     position: absolute;
     height: 34px;
     top: 3px;
-    background: linear-gradient(to right, #6366f1, #4f46e5); /* Indigo accent */
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: linear-gradient(to right, #f97316, #ea580c); /* Orange accent */
+    border: 1px solid #fdba74;
     border-radius: 4px;
     cursor: pointer;
     box-sizing: border-box;
@@ -2654,8 +2761,8 @@ input[type=number]::-webkit-outer-spin-button {
 }
 
 .ov-block:hover {
-    border-color: rgba(255, 255, 255, 0.4);
-    box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
+    border-color: rgba(255, 255, 255, 0.8);
+    box-shadow: 0 0 10px rgba(249, 115, 22, 0.4);
 }
 
 .ov-block.active {
@@ -2755,7 +2862,44 @@ input[type=number]::-webkit-outer-spin-button {
     pointer-events: none;
 }
 
-.overlay-picker-overlay.fade-out {
-    animation: fontPickerFadeOut 0.2s forwards;
+/* Checkbox Toggle Group */
+.checkbox-toggle-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    padding: 2px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    transition: all 0.2s ease;
+}
+
+.checkbox-toggle-group:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.checkbox-toggle-group .ctrl-label {
+    font-size: 10px;
+    color: #888;
+    margin: 0;
+    user-select: none;
+}
+
+/* Timeline Track Visibility */
+.subtitle-track-container {
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    max-height: 1000px; /* Large enough to hold tracks */
+    opacity: 1;
+    overflow: hidden;
+}
+
+.subtitle-track-container.collapsed-track {
+    max-height: 0 !important;
+    opacity: 0 !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
     pointer-events: none;
 }

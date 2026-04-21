@@ -394,6 +394,12 @@ class OverlayManager {
         const maxOverlayTrack = this.overlays.length > 0 ? Math.max(...this.overlays.map(ov => ov.track || 0)) : 0;
         const totalTracks = Math.max(2, maxOverlayTrack + 1);
 
+        // Explicit Height Sync: Add buffer for UI/Scrollbars
+        const h = (totalTracks + 0.5) * rowHeight;
+        track.style.height = `${h}px`;
+        const container = document.getElementById('overlay-track-container');
+        if (container) container.style.height = `${h}px`;
+
         // Render Track Rows & Labels
         for (let t = 0; t < totalTracks; t++) {
             const label = document.createElement('div');
