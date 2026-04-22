@@ -493,7 +493,11 @@ ipcMain.handle('export-video', async (event, data) => {
 
         return new Promise((resolve) => {
             const filterPath = tempAssPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
-            const assetsDir = path.join(__dirname, 'assets').replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
+            const rawAssetsDir = app.isPackaged 
+                ? path.join(process.resourcesPath, 'app.asar.unpacked', 'assets')
+                : path.join(__dirname, 'assets');
+            const assetsDir = rawAssetsDir.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
+
 
             let args = ['-y'];
             let filterStr = '';

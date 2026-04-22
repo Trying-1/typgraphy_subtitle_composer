@@ -1,19 +1,46 @@
 {
-  "name": "electron-app",
+  "name": "typography-motion-suite",
+  "productName": "Typography Motion Suite",
   "version": "1.0.0",
-  "description": "A minimal Electron application",
+  "description": "Professional Typography & Motion Graphics Suite",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "electron . --dev"
+    "dev": "electron . --dev",
+    "dist": "electron-builder --linux AppImage"
+  },
+  "build": {
+    "appId": "com.trexx.typography.suite",
+    "productName": "Typography Motion Suite",
+    "directories": {
+      "output": "dist"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Video"
+    },
+    "asarUnpack": [
+      "assets/**"
+    ],
+    "files": [
+      "**/*",
+      "!dist",
+      "!node_modules/electron",
+      "!node_modules/electron-reloader"
+    ]
   },
   "keywords": [
-    "electron"
+    "electron",
+    "typography",
+    "motion-graphics"
   ],
-  "author": "",
+  "author": "Trexx",
   "license": "MIT",
   "devDependencies": {
     "electron": "^28.3.3",
+    "electron-builder": "^26.8.1",
     "electron-reloader": "^1.2.3"
   },
   "dependencies": {
