@@ -8,6 +8,30 @@ const iro = require('@jaames/iro');
 let wavesurfer;
 let subtitles = [];
 
+function formatFileSize(bytes) {
+    if (!bytes || bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+let renderStopwatch = null;
+function startRenderStopwatch() {
+    const startTime = Date.now();
+    const timerEl = document.getElementById('live-timer');
+    if (!timerEl) return;
+    timerEl.textContent = '0.0s';
+    renderStopwatch = setInterval(() => {
+        const elapsed = (Date.now() - startTime) / 1000;
+        timerEl.textContent = elapsed.toFixed(1) + 's';
+    }, 100);
+}
+
+function stopRenderStopwatch() {
+    if (renderStopwatch) clearInterval(renderStopwatch);
+}
+
 function hasCollision(subId, track, start, end, excludeIds = []) {
     return subtitles.some(s => 
         s.id !== subId && 
@@ -36,7 +60,8 @@ let isRKeyPressed = false;
 let lastMouseY = 0;
 let lastMouseX = 0;
 let currentColorLayer = 'text'; // 'text', 'bg', 'shadow', or 'canvas'
-let globalCanvasColor = '#000000';
+let globalCanvasColor = '#ffffff';
+let lastRenderedVideoPath = null;
 let canvasScale = 1.0;
 let canvasOffsetX = 0;
 let canvasOffsetY = 0;
@@ -49,6 +74,7 @@ let videoSegments = []; // { id, path, start, end, x, y, scale, rotation }
 let projectAssets = []; // Array of strings (paths)
 let undoStack = [];
 let redoStack = [];
+let currentOutputDirectory = null;
 const MAX_HISTORY = 50;
 let selectedSubtitleIds = [];
 let selectedBackgroundId = null;
@@ -254,7 +280,7 @@ const totalDurationEl = document.getElementById('total-duration');
 const zoomSlider = document.getElementById('zoom-slider');
 const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
 const clearMarkersBtn = document.getElementById('clear-markers-btn');
-let projectDefaultFont = 'Arial';
+let projectDefaultFont = 'Milker';
 
 /**
  * Returns the effective project duration.
@@ -1317,7 +1343,7 @@ function applySubStyle(el, sub, currentTime = 0) {
     // 2. Base Styling
     el.style.display = 'inline-block';
     el.style.position = 'absolute';
-    el.style.color = sub.color || '#ffffff';
+    el.style.color = sub.color || '#000000';
     el.style.backgroundColor = sub.backgroundColor || 'transparent';
     el.style.borderRadius = '4px';
     el.style.fontFamily = sub.fontOverride || projectDefaultFont;
@@ -1347,7 +1373,7 @@ function applySubStyle(el, sub, currentTime = 0) {
     let posX = parseFloat(sub.x);
     let posY = parseFloat(sub.y);
     if (isNaN(posX)) posX = 0.5;
-    if (isNaN(posY)) posY = 0.8;
+    if (isNaN(posY)) posY = 0.5;
     // Migration: Handle old 0-100 values
     if (posX > 1.2) posX /= 100;
     if (posY > 1.2) posY /= 100;
@@ -1535,18 +1561,37 @@ function updatePreview(time, skipVideoSync = false) {
             if (activeBG.path.startsWith('color:')) {
                 const hex = activeBG.path.split(':')[1];
                 videoContainer.style.backgroundImage = 'none';
-                if (canvasBg) canvasBg.style.backgroundColor = hex;
-                bgPosControls.classList.add('hidden'); // Positioning a solid color doesn't make sense
+                if (canvasBg) {
+                    canvasBg.style.backgroundImage = 'none';
+                    canvasBg.style.backgroundColor = hex;
+                    canvasBg.style.transform = 'none'; // Reset transform for solid color
+                }
+                bgPosControls.classList.add('hidden');
             } else {
-                videoContainer.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
-                videoContainer.style.backgroundSize = 'cover';
-                videoContainer.style.backgroundPosition = `${activeBG.x}% ${activeBG.y}%`;
-                if (canvasBg) canvasBg.style.backgroundColor = 'transparent';
+                videoContainer.style.backgroundImage = 'none'; 
+                if (canvasBg) {
+                    canvasBg.style.backgroundColor = 'transparent';
+                    canvasBg.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
+                    canvasBg.style.backgroundSize = 'contain'; // Changed to contain for better transform control
+                    canvasBg.style.backgroundRepeat = 'no-repeat';
+                    canvasBg.style.backgroundPosition = 'center';
+
+                    // Apply unified transform logic (matching video/sub)
+                    const scale = activeBG.scale ?? 1.0;
+                    const rotation = activeBG.rotation ?? 0;
+                    const x = activeBG.x ?? 50;
+                    const y = activeBG.y ?? 50;
+                    
+                    // Center point is 50%, so we translate relative to that
+                    canvasBg.style.transform = `translate(${x - 50}%, ${y - 50}%) scale(${scale}) rotate(${rotation}deg)`;
+                    canvasBg.style.width = '100%';
+                    canvasBg.style.height = '100%';
+                }
                 bgPosControls.classList.remove('hidden');
                 
                 // Sync sliders if selected
-                bgPosXSlider.value = activeBG.x;
-                bgPosYSlider.value = activeBG.y;
+                bgPosXSlider.value = activeBG.x ?? 50;
+                bgPosYSlider.value = activeBG.y ?? 50;
             }
         } else if (currentBgImagePath) {
             // Legacy/Single Fallback
@@ -1640,13 +1685,27 @@ function updatePreview(time, skipVideoSync = false) {
         // Background Track Preview Logic - Fallback for gaps
         const activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
         if (activeBG) {
-            videoContainer.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
-            videoContainer.style.backgroundSize = 'cover';
-            videoContainer.style.backgroundPosition = `${activeBG.x}% ${activeBG.y}%`;
+            videoContainer.style.backgroundImage = 'none';
+            if (canvasBg) {
+                canvasBg.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
+                canvasBg.style.backgroundSize = 'contain';
+                canvasBg.style.backgroundRepeat = 'no-repeat';
+                canvasBg.style.backgroundPosition = 'center';
+                
+                const scale = activeBG.scale ?? 1.0;
+                const rotation = activeBG.rotation ?? 0;
+                const x = activeBG.x ?? 50;
+                const y = activeBG.y ?? 50;
+                canvasBg.style.transform = `translate(${x - 50}%, ${y - 50}%) scale(${scale}) rotate(${rotation}deg)`;
+            }
             bgPosControls.classList.remove('hidden');
         } else {
              videoContainer.style.backgroundImage = 'none';
-             if (canvasBg) canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
+             if (canvasBg) {
+                 canvasBg.style.backgroundImage = 'none';
+                 canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
+                 canvasBg.style.transform = 'none';
+             }
              bgPosControls.classList.add('hidden');
         }
 
@@ -1998,7 +2057,7 @@ function renderSubtitleTrack() {
         const textWrapper = document.createElement('div');
         textWrapper.className = 'track-text';
         textWrapper.textContent = sub.text;
-        textWrapper.style.color = sub.color || '#ffffff';
+        textWrapper.style.color = sub.color || '#000000';
         block.appendChild(textWrapper);
 
         const durationSpan = document.createElement('div');
@@ -2641,7 +2700,9 @@ function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
         end: Math.min(duration, safeStartTime + desiredDuration),
         path: path,
         x: 50,
-        y: 50
+        y: 50,
+        scale: 1.0,
+        rotation: 0
     });
     
     backgrounds.sort((a,b) => a.start - b.start);
@@ -2671,7 +2732,9 @@ function addMultipleBackgroundsAtTime(paths, startTime) {
                 end: Math.min(duration, safeStartTime + desiredDuration),
                 path: path,
                 x: 50,
-                y: 50
+                y: 50,
+                scale: 1.0,
+                rotation: 0
             });
             nextStartTime = safeStartTime + desiredDuration;
         }
@@ -2711,7 +2774,7 @@ timelineContainer.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 
-async function importSubtitleFile() {
+async function importSubtitleFile(shouldReplace = false) {
     const response = await ipcRenderer.invoke('import-tts-json'); // Keeping the IPC name back-compat for now or refactor
     if (!response) return;
 
@@ -2732,7 +2795,11 @@ async function importSubtitleFile() {
                             id: Date.now() + Math.random(), 
                             start, end, 
                             text: item.text,
-                            shadowColor: '#000000ff' // Default black shadow for contrast
+                            color: '#000000ff', // Standard black text
+                            shadowColor: '#00000000', // No shadow by default on white for cleaner look
+                            align: 'center',
+                            x: 50,
+                            y: 50
                         });
                     }
                 });
@@ -2748,6 +2815,10 @@ async function importSubtitleFile() {
     }
 
     if (newSubtitles.length > 0) {
+        if (shouldReplace) {
+            pushToHistory();
+            subtitles = [];
+        }
         subtitles = [...subtitles, ...newSubtitles.map(s => ({ 
             ...s, 
             track: s.track ?? 0,
@@ -2785,7 +2856,11 @@ function parseSrt(data) {
                     id: Date.now() + Math.random(), 
                     start, end, 
                     text: textLines,
-                    shadowColor: '#000000ff' // Default black shadow for contrast
+                    color: '#000000ff',
+                    shadowColor: '#00000000',
+                    align: 'center',
+                    x: 50,
+                    y: 50
                 });
             }
         }
@@ -2836,7 +2911,11 @@ function parseAss(content) {
                     start: assTimeToSeconds(startStr),
                     end: assTimeToSeconds(endStr),
                     text: rawText.replace(/\{.*?\}/g, '').replace(/\\N/g, '\n'),
-                    shadowColor: '#000000ff'
+                    shadowColor: '#00000000',
+                    color: '#000000ff',
+                    align: 'center',
+                    x: 50,
+                    y: 50
                 };
 
                 // Map default color from Style
@@ -3039,6 +3118,18 @@ if (videoTimelineToggle) {
     });
 }
 
+// Background Timeline Visibility Toggle
+const bgTimelineToggle = document.getElementById('bg-timeline-toggle');
+if (bgTimelineToggle) {
+    bgTimelineToggle.addEventListener('change', (e) => {
+        const container = document.getElementById('background-track-container');
+        if (container) {
+            if (e.target.checked) container.classList.remove('collapsed-track');
+            else container.classList.add('collapsed-track');
+        }
+    });
+}
+
 // MACRO: Staircase Stack (Inverted Accumulation)
 const macroStaircaseBtn = document.getElementById('macro-staircase-btn');
 
@@ -3115,7 +3206,12 @@ bgPosYSlider.addEventListener('input', (e) => {
     updatePreview(wavesurfer.getCurrentTime());
 });
 
-importSubtitlesBtn.addEventListener('click', importSubtitleFile);
+importSubtitlesBtn.addEventListener('click', () => importSubtitleFile(false));
+
+const replaceSubtitlesBtn = document.getElementById('replace-subtitles-btn');
+if (replaceSubtitlesBtn) {
+    replaceSubtitlesBtn.addEventListener('click', () => importSubtitleFile(true));
+}
 
 clearSubtitlesBtn.addEventListener('click', () => {
     if (confirm('Clear all subtitles?')) {
@@ -3422,6 +3518,13 @@ window.addEventListener('keydown', (e) => {
         return;
     }
 
+    // E = Export
+    if (e.key.toLowerCase() === 'e' && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        exportVideoBtn.click();
+        return;
+    }
+
     // T = Staircase Stack Macro
     if (e.key.toLowerCase() === 't') {
         e.preventDefault();
@@ -3513,7 +3616,7 @@ window.addEventListener('keydown', (e) => {
         if (selectedSubtitleIds.length > 0) {
             e.preventDefault();
             const firstSub = subtitles.find(s => selectedSubtitleIds.includes(s.id));
-            const currentColor = firstSub ? (firstSub.color || '#FFFFFF') : '#FFFFFF';
+            const currentColor = firstSub ? (firstSub.color || '#000000') : '#000000';
 
             // Capture original colors for cancellation
             const originalColors = new Map();
@@ -3705,6 +3808,9 @@ window.addEventListener('keydown', (e) => {
                 text: 'New Segment', 
                 x: 50, 
                 y: 50, 
+                color: '#000000ff',
+                shadowColor: '#00000000',
+                align: 'center',
                 track: finalTrack,
                 originalStart: currentStartTime,
                 originalEnd: end,
@@ -3911,7 +4017,7 @@ function generateAssContent(options = {}) {
 
         // Rich Text Handling
         if (sub.isRich) {
-            const baseColorHex = sub.color || '#ffffffff';
+            const baseColorHex = sub.color || '#000000ff';
             const br = baseColorHex.substring(1,3);
             const bg = baseColorHex.substring(3,5);
             const bb = baseColorHex.substring(5,7);
@@ -4069,6 +4175,16 @@ exportVideoBtn.addEventListener('click', async () => {
     if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
     else if (ratioVal === '1/1') { targetW = 1080; targetH = 1080; }
     else if (ratioVal === '4/5') { targetW = 1080; targetH = 1350; }
+
+    const crf = document.getElementById('export-crf')?.value || '21';
+    const preset = document.getElementById('export-preset')?.value || 'fast';
+    
+    // Live Info Setup
+    document.getElementById('live-crf').textContent = crf;
+    document.getElementById('live-preset').textContent = preset;
+    document.getElementById('live-render-panel').classList.remove('hidden');
+    document.getElementById('post-render-stats').classList.add('hidden');
+    startRenderStopwatch();
     
     exportVideoBtn.disabled = true;
     exportVideoBtn.textContent = 'Rendering...';
@@ -4090,15 +4206,112 @@ exportVideoBtn.addEventListener('click', async () => {
             canvasColor: globalCanvasColor,
             backgrounds: backgrounds,
             videoSegments: videoSegments,
-            overlays: window.OverlayManager ? window.OverlayManager.overlays : []
+            overlays: window.OverlayManager ? window.OverlayManager.overlays : [],
+            crf,
+            preset,
+            outputDirectory: currentOutputDirectory
         });
         
         if (result.success) {
-            renderStatus.textContent = 'Export Successful!';
+            lastRenderedVideoPath = result.path;
+            renderStatus.textContent = 'Export Complete!';
+            
+            const detailText = document.getElementById('render-detail');
+            if (detailText) detailText.style.display = 'none';
+
             renderProgressBar.style.width = '100%';
             renderPercentage.textContent = '100%';
             renderDetail.innerHTML = `<strong>Project Saved!</strong><br><br>Location:<br>${result.path}`;
             renderDetail.style.color = '#4ade80'; // Sweet green for success
+            
+            // Show stats
+            const statsPanel = document.getElementById('post-render-stats');
+            if (statsPanel) {
+                document.getElementById('stat-time').textContent = `${result.processingTime.toFixed(1)}s`;
+                document.getElementById('stat-size').textContent = formatFileSize(result.fileSize);
+                document.getElementById('stat-crf').textContent = result.crf || 'N/A';
+                document.getElementById('stat-preset').textContent = result.preset || 'N/A';
+                
+                document.getElementById('live-render-panel').classList.add('hidden');
+                statsPanel.classList.remove('hidden');
+            }
+            
+            // Show Success Layout
+            const successLayout = document.getElementById('render-success-layout');
+            const previewVideo = document.getElementById('render-preview-video');
+            const playBtn = document.getElementById('preview-play-btn');
+            
+            if (successLayout && previewVideo) {
+                previewVideo.src = `file://${result.path}`;
+                successLayout.classList.remove('hidden');
+                
+                // --- CUSTOM PLAYER LOGIC ---
+                const miniPlayBtn = document.getElementById('preview-mini-play-btn');
+                const muteBtn = document.getElementById('preview-mute-btn');
+                const seekBar = document.getElementById('preview-seek-bar');
+                const seekProgress = document.getElementById('preview-seek-progress');
+
+                const togglePlay = () => {
+                    if (previewVideo.paused) {
+                        previewVideo.play();
+                        if (playBtn) playBtn.style.display = 'none';
+                        if (miniPlayBtn) miniPlayBtn.textContent = '⏸';
+                    } else {
+                        previewVideo.pause();
+                        if (playBtn) playBtn.style.display = 'flex';
+                        if (miniPlayBtn) miniPlayBtn.textContent = '▶';
+                    }
+                };
+
+                if (playBtn) playBtn.onclick = togglePlay;
+                if (miniPlayBtn) miniPlayBtn.onclick = togglePlay;
+                previewVideo.onclick = togglePlay;
+
+                if (muteBtn) {
+                    muteBtn.onclick = () => {
+                        previewVideo.muted = !previewVideo.muted;
+                        muteBtn.textContent = previewVideo.muted ? '🔇' : '🔊';
+                    };
+                }
+
+                const fsBtn = document.getElementById('preview-fs-btn');
+                if (fsBtn) {
+                    fsBtn.onclick = () => {
+                        if (previewVideo.requestFullscreen) {
+                            previewVideo.requestFullscreen();
+                        } else if (previewVideo.webkitRequestFullscreen) { /* Safari */
+                            previewVideo.webkitRequestFullscreen();
+                        } else if (previewVideo.msRequestFullscreen) { /* IE11 */
+                            previewVideo.msRequestFullscreen();
+                        }
+                    };
+                }
+
+                if (seekBar && seekProgress) {
+                    previewVideo.addEventListener('timeupdate', () => {
+                        const pct = (previewVideo.currentTime / previewVideo.duration) * 100;
+                        seekBar.value = pct;
+                        seekProgress.style.width = `${pct}%`;
+                    });
+
+                    seekBar.addEventListener('input', () => {
+                        const time = (seekBar.value / 100) * previewVideo.duration;
+                        previewVideo.currentTime = time;
+                        seekProgress.style.width = `${seekBar.value}%`;
+                    });
+                }
+
+                previewVideo.play().then(() => {
+                    if (playBtn) playBtn.style.display = 'none';
+                    if (miniPlayBtn) miniPlayBtn.textContent = '⏸';
+                }).catch(e => {
+                    console.log('Autoplay blocked:', e);
+                    if (playBtn) playBtn.style.display = 'flex';
+                    if (miniPlayBtn) miniPlayBtn.textContent = '▶';
+                });
+            }
+
+            document.getElementById('play-rendered-video-btn')?.classList.remove('hidden');
             closeRenderModalBtn.classList.remove('hidden');
         } else {
             renderStatus.textContent = 'Export Failed';
@@ -4112,6 +4325,7 @@ exportVideoBtn.addEventListener('click', async () => {
         renderDetail.style.color = '#f87171';
         closeRenderModalBtn.classList.remove('hidden');
     } finally {
+        stopRenderStopwatch();
         exportVideoBtn.disabled = false;
         exportVideoBtn.textContent = 'Export Video';
     }
@@ -4165,6 +4379,17 @@ newProjectBtn.addEventListener('click', () => {
 });
 
 closeRenderModalBtn.addEventListener('click', () => {
+    const previewVideo = document.getElementById('render-preview-video');
+    const successLayout = document.getElementById('render-success-layout');
+    
+    if (previewVideo) {
+        previewVideo.pause();
+        previewVideo.src = "";
+    }
+    if (successLayout) {
+        successLayout.classList.add('hidden');
+    }
+
     renderModal.classList.add('hidden');
     // Reset color for next time
     renderDetail.style.color = '';
@@ -4248,7 +4473,7 @@ function syncPickerToActiveLayer() {
         colorPicker.color.hex8String = globalCanvasColor;
     } else if (activeSub) {
         if (currentColorLayer === 'text') {
-            colorPicker.color.hex8String = activeSub.color || '#ffffffff';
+            colorPicker.color.hex8String = activeSub.color || '#000000ff';
         } else if (currentColorLayer === 'bg') {
             colorPicker.color.hex8String = activeSub.backgroundColor || '#00000000';
         } else if (currentColorLayer === 'shadow') {
@@ -4264,7 +4489,7 @@ function syncPickerToActiveLayer() {
 // Initialize iro.js Color Picker
 const colorPicker = new iro.ColorPicker("#color-picker-container", {
     width: 150, // Slightly wider for better box ergonomics
-    color: "#ffffffff",
+    color: "#000000ff",
     padding: 0,
     handleRadius: 6,
     layout: [
@@ -4311,7 +4536,8 @@ colorPicker.on('color:change', (color) => {
         syncJassub();
     } else if (currentColorLayer === 'canvas') {
         globalCanvasColor = hex;
-        videoContainer.style.backgroundColor = hex.substring(0, 7); // Ignore alpha for container preview
+        videoContainer.style.backgroundColor = hex.substring(0, 7);
+        if (canvasBg) canvasBg.style.backgroundColor = hex.substring(0, 7);
     }
 });
 
@@ -4325,6 +4551,9 @@ colorPicker.on('input:end', (color) => {
         recentColors = [hex, ...recentColors.filter(c => c !== hex)].slice(0, 10);
         renderRecentColors();
     }
+    if (currentColorLayer === 'canvas') {
+        ipcRenderer.invoke('save-canvas-color', hex);
+    }
     ipcRenderer.invoke('save-subtitles', subtitles);
 });
 
@@ -4332,7 +4561,7 @@ function renderRecentColors() {
     colorPalette.innerHTML = '';
     const time = wavesurfer.getCurrentTime();
     const activeSub = getActivePrimarySub(time);
-    const activeColor = activeSub ? (activeSub.color || '#ffffffff') : '';
+    const activeColor = activeSub ? (activeSub.color || '#000000ff') : '';
 
     recentColors.forEach(hex => {
         const swatch = document.createElement('div');
@@ -4982,6 +5211,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentSubPath = config.projectPaths.subtitles || '';
             updateProjectFilesUI();
         }
+        if (config.canvasColor) {
+            globalCanvasColor = config.canvasColor;
+            if (videoContainer) videoContainer.style.backgroundColor = globalCanvasColor.substring(0, 7);
+            if (canvasBg) canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
+        }
+        if (config.outputDirectory) {
+            currentOutputDirectory = config.outputDirectory;
+            const outPathEl = document.getElementById('export-output-path');
+            if (outPathEl) outPathEl.value = currentOutputDirectory;
+        }
     }
     updateCanvasSize();
     initJassub();
@@ -5485,5 +5724,63 @@ importFontBtn.addEventListener('click', async () => {
     const result = await ipcRenderer.invoke('import-fonts');
     if (result.success) {
         await initFonts(true); // Force real scan for new fonts
+    }
+});
+// --- Render Settings: Preset Chips Logic ---
+document.addEventListener('DOMContentLoaded', () => {
+    const chipsContainer = document.getElementById('export-preset-chips');
+    if (chipsContainer) {
+        chipsContainer.addEventListener('click', (e) => {
+            const btn = e.target.closest('.segment-btn');
+            if (!btn) return;
+            
+            // Visual Update
+            chipsContainer.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            
+            // Value Update
+            const hidden = document.getElementById('export-preset');
+            if (hidden) {
+                hidden.value = btn.dataset.value;
+                console.log('[DEBUG] Export Preset changed to:', hidden.value);
+            }
+        });
+    }
+});
+
+// Manual injection of Live Timer and UI Selection Fix to bypass tool issues
+document.addEventListener('DOMContentLoaded', () => {
+    // Preset chips interaction
+    const chipsContainer = document.getElementById('export-preset-chips');
+    if (chipsContainer) {
+        // Clear potential duplicate listeners if possible (though we just appended)
+        chipsContainer.addEventListener('click', (e) => {
+            const btn = e.target.closest('.segment-btn');
+            if (!btn) return;
+            chipsContainer.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            const hidden = document.getElementById('export-preset');
+            if (hidden) hidden.value = btn.dataset.value;
+        });
+    }
+});
+
+// Render Settings: Browse Output Directory
+const browseOutputDirBtn = document.getElementById('browse-output-dir-btn');
+if (browseOutputDirBtn) {
+    browseOutputDirBtn.addEventListener('click', async () => {
+        const dir = await ipcRenderer.invoke('select-output-directory');
+        if (dir) {
+            currentOutputDirectory = dir;
+            const pathDisplay = document.getElementById('export-output-path');
+            if (pathDisplay) pathDisplay.value = dir;
+            ipcRenderer.invoke('save-output-directory', currentOutputDirectory);
+        }
+    });
+}
+
+document.getElementById('play-rendered-video-btn')?.addEventListener('click', () => {
+    if (lastRenderedVideoPath) {
+        ipcRenderer.invoke('open-file-in-system', lastRenderedVideoPath);
     }
 });

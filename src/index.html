@@ -356,51 +356,66 @@
                 <!-- Tab 5: Resources (Media Asset Library) -->
                 <div id="resources-tab" class="tab-panel">
                     <div class="resources-panel">
-                        <div class="media-pool-header">
-                            <div class="segmented-control" style="background: rgba(0,0,0,0.4); border-radius: 6px; padding: 2px; display: flex; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.05);">
-                                <button id="res-tab-images" class="segment-btn active" onclick="switchResourceSubtab('images')" style="flex: 1; border: none; background: transparent; color: #fff; padding: 6px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer;">Images</button>
-                                <button id="res-tab-videos" class="segment-btn" onclick="switchResourceSubtab('videos')" style="flex: 1; border: none; background: transparent; color: #fff; padding: 6px; border-radius: 4px; font-size: 11px; font-weight: 500; cursor: pointer;">Videos</button>
-                            </div>
-                            
-                            <div class="media-pool-toolbar" style="display: flex; gap: 8px; margin-bottom: 12px; justify-content: space-between; align-items: center;">
-                                <div style="display: flex; gap: 6px;">
-                                    <button id="media-pool-import-btn" class="btn small primary" style="padding: 6px 12px;">
-                                        <span style="margin-right: 4px;">📥</span> Import
-                                    </button>
-                                    <div id="image-color-import" style="position:relative;">
-                                        <button class="btn small" style="padding: 6px; width: 32px;" title="Add Solid Color">🎨</button>
-                                        <input type="color" id="resource-add-color-input" style="position:absolute; top:0; left:0; width:100%; height:100%; opacity:0; cursor:pointer;">
-                                    </div>
-                                </div>
-                                <button id="media-pool-clear-btn" class="btn small danger" title="Clear Active Library" style="padding: 6px;">
-                                    🗑️
+                        <!-- Section 1: Library Switcher -->
+                        <div class="segmented-control-premium">
+                            <button id="res-tab-images" class="segment-btn active" onclick="switchResourceSubtab('images')">
+                                🖼️ Images
+                            </button>
+                            <button id="res-tab-videos" class="segment-btn" onclick="switchResourceSubtab('videos')">
+                                🎬 Videos
+                            </button>
+                        </div>
+                        
+                        <!-- Section 2: Library Toolbar -->
+                        <div class="asset-actions-bar">
+                            <div style="display: flex; gap: 8px;">
+                                <button id="media-pool-import-btn" class="btn-premium emerald">
+                                    <span>📥</span> Import
                                 </button>
+                                <div id="image-color-import" style="position:relative;">
+                                    <button class="btn-premium outline" style="width: 40px; padding: 6px;">🎨</button>
+                                    <input type="color" id="resource-add-color-input" style="position:absolute; top:0; left:0; width:100%; height:100%; opacity:0; cursor:pointer;">
+                                </div>
                             </div>
+                            <button id="media-pool-clear-btn" class="btn-premium rose outline" title="Clear Active Library">
+                                <span>🗑️</span> Clear
+                            </button>
                         </div>
 
-                        <!-- Media Grids -->
+                        <!-- Section 3: Media Grids -->
                         <div id="subtab-images" class="resource-subtab-panel visible">
-                            <div id="assets-list" class="assets-grid luxe-scrollbar" style="max-height: 280px; overflow-y: auto;">
+                            <div id="assets-list" class="assets-grid-premium luxe-scrollbar">
                                 <!-- Populated by renderer.js -->
                             </div>
                         </div>
                         
                         <div id="subtab-videos" class="resource-subtab-panel">
-                            <div id="active-video-assets-list" class="assets-grid luxe-scrollbar" style="max-height: 280px; overflow-y: auto;">
+                            <div id="active-video-assets-list" class="assets-grid-premium luxe-scrollbar">
                                 <!-- Populated by videoAssetManager.js -->
                             </div>
                         </div>
 
-                        <div class="control-group" style="padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
-                            <label>Insertion Logic</label>
-                            <div style="display: flex; flex-direction: column; gap: 10px;">
-                                <div style="display: flex; flex-direction: column; gap: 4px;">
-                                    <span class="help-text-mini">Duration (seconds):</span>
-                                    <input type="number" id="asset-default-dur" value="3.0" step="0.1" class="size-input" style="width: 100%;">
+                        <!-- Section 4: Placement Settings -->
+                        <div class="project-section">
+                            <div class="project-section-header">
+                                <span class="info-icon">📍</span> Placement Logic
+                            </div>
+                            <div class="placement-settings-card">
+                                <div class="input-with-label">
+                                    <label>Default Duration (s)</label>
+                                    <input type="number" id="asset-default-dur" value="3.0" step="0.1" min="0.1">
                                 </div>
-                                <button id="asset-add-playhead-btn" class="btn small action-btn primary" title="Add selected asset at current playhead">Add to Playhead</button>
-                                <button id="asset-fill-timeline-btn" class="btn small action-btn" title="Fill entire project timeline with selected asset">Fill Entire Project</button>
-                                <span id="asset-selection-status" class="help-text-mini" style="opacity: 0.6; font-style: italic; margin-top: 2px;">Select asset above...</span>
+                                <div class="btn-group-grid">
+                                    <button id="asset-add-playhead-btn" class="btn-premium indigo full-width">
+                                        <span>➕</span> Add to Playhead
+                                    </button>
+                                    <button id="asset-fill-timeline-btn" class="btn-premium outline full-width" title="Fill entire project timeline with selected asset">
+                                        <span>↔️</span> Fill Entire Project
+                                    </button>
+                                </div>
+                                <div id="asset-selection-status" style="font-size: 10px; color: #888; text-align: center; font-style: italic;">
+                                    Select an asset to begin...
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -408,70 +423,145 @@
                 
                 <div id="project-tab" class="tab-panel">
                     <div class="project-tab-content">
-                        <div class="control-group">
-                            <label>Active Project Files</label>
-                            <div class="project-info-panel">
-                                <div class="info-item">
-                                    <span class="info-label">Video</span>
-                                    <span id="active-video-path" class="info-value"></span>
+                        <!-- Section 1: Media Lifecycle -->
+                        <div class="project-section">
+                            <div class="project-section-header">
+                                <span class="info-icon">📊</span> Active Project Media
+                            </div>
+                            <div class="project-card">
+                                <div class="project-info-item">
+                                    <span class="info-icon">🎬</span>
+                                    <span class="info-label">Video:</span>
+                                    <span id="active-video-path" class="info-value">None loaded</span>
                                 </div>
-                                <div class="info-item">
-                                    <span class="info-label">Audio</span>
-                                    <span id="active-audio-path" class="info-value"></span>
+                                <div class="project-info-item">
+                                    <span class="info-icon">🎵</span>
+                                    <span class="info-label">Audio:</span>
+                                    <span id="active-audio-path" class="info-value">None loaded</span>
                                 </div>
-                                <div class="info-item">
-                                    <span class="info-label">Subs</span>
-                                    <span id="active-sub-path" class="info-value"></span>
+                                <div class="project-info-item">
+                                    <span class="info-icon">📝</span>
+                                    <span class="info-label">Subs:</span>
+                                    <span id="active-sub-path" class="info-value">None loaded</span>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="control-group">
-                            <label>Project Actions</label>
-                            <div class="action-grid">
-                                <button id="new-project-btn" class="btn small action-btn danger">New Project</button>
+                        <!-- Section 2: Management -->
+                        <div class="project-section">
+                            <div class="project-section-header">
+                                <span class="info-icon">⚙️</span> Project Management
+                            </div>
+                            <div class="btn-group-grid">
+                                <button id="new-project-btn" class="btn-premium rose full-width">
+                                    <span>✨</span> New Project
+                                </button>
                                 
-                                <button id="load-audio-btn" class="btn small action-btn">Load Audio</button>
-                                <button id="clear-audio-btn" class="btn small action-btn" title="Unload Audio Source">Clear Audio</button>
+                                <button id="load-audio-btn" class="btn-premium">
+                                    <span>🎵</span> Load Audio
+                                </button>
+                                <button id="clear-audio-btn" class="btn-premium outline" title="Unload Audio Source">
+                                    <span>❌</span> Clear
+                                </button>
                                 
-                                <button id="import-subtitles-btn" class="btn small action-btn" title="Import JSON or SRT data">Import Subs</button>
-                                <button id="clear-subtitles-btn-proj" class="btn small action-btn danger" title="Clear all subtitles">Clear Subtitles</button>
+                                <button id="import-subtitles-btn" class="btn-premium indigo" title="Append subtitles from file">
+                                    <span>📥</span> Import
+                                </button>
+                                <button id="replace-subtitles-btn" class="btn-premium indigo outline" title="Replace current subtitles with a new file">
+                                    <span>🔄</span> Replace
+                                </button>
+                                <button id="clear-subtitles-btn-proj" class="btn-premium rose outline" title="Clear all subtitles">
+                                    <span>🗑️</span> Clear
+                                </button>
                             </div>
-                            <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px;">
-                                <input type="checkbox" id="import-overwrite-styles" checked style="cursor: pointer;">
-                                <label for="import-overwrite-styles" class="help-text-mini" style="margin: 0; cursor: pointer; color: #aaa;">Overwrite .ASS Styles on Import</label>
-                            </div>
-                        </div>
-
-                        <div id="bg-pos-controls" class="control-group hidden">
-                            <label>Background Alignment (%)</label>
-                            <div class="size-inputs-row">
-                                <span class="help-text-mini">X</span>
-                                <input type="range" id="bg-pos-x" min="0" max="100" value="50" class="size-slider">
-                                <span class="help-text-mini">Y</span>
-                                <input type="range" id="bg-pos-y" min="0" max="100" value="50" class="size-slider">
+                            
+                            <div style="margin-top: 12px; display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.03); padding: 8px; border-radius: 6px;">
+                                <input type="checkbox" id="import-overwrite-styles" checked style="cursor: pointer; width: 14px; height: 14px;">
+                                <label for="import-overwrite-styles" style="font-size: 10px; cursor: pointer; color: #888; margin:0;">Overwrite .ASS Styles on Import</label>
                             </div>
                         </div>
 
-                        <div class="control-group">
-                            <label>History</label>
-                            <div class="action-grid">
-                                <button id="undo-btn" class="btn small action-btn" title="Undo (Ctrl+Z)">↶ Undo</button>
-                                <button id="redo-btn" class="btn small action-btn" title="Redo (Ctrl+Y)">↷ Redo</button>
+                        <div id="bg-pos-controls" class="project-section hidden">
+                            <div class="project-section-header">
+                                <span class="info-icon">🖼️</span> Background Transform
+                            </div>
+                            <div class="project-card">
+                                <div class="size-inputs-row">
+                                    <span class="help-text-mini" style="width: 20px;">X</span>
+                                    <input type="range" id="bg-pos-x" min="0" max="100" value="50" class="size-slider">
+                                </div>
+                                <div class="size-inputs-row" style="margin-top: 4px;">
+                                    <span class="help-text-mini" style="width: 20px;">Y</span>
+                                    <input type="range" id="bg-pos-y" min="0" max="100" value="50" class="size-slider">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Section 3: History -->
+                        <div class="project-section">
+                            <div class="project-section-header">
+                                <span class="info-icon">⏳</span> History
+                            </div>
+                            <div class="btn-group-grid">
+                                <button id="undo-btn" class="btn-premium" title="Undo (Ctrl+Z)">
+                                    <span>↶</span> Undo
+                                </button>
+                                <button id="redo-btn" class="btn-premium" title="Redo (Ctrl+Y)">
+                                    <span>↷</span> Redo
+                                </button>
                             </div>
                         </div>
                         
-                        <div class="control-group">
-                            <label>Export Files</label>
-                            <div class="action-grid">
-                                <button id="export-srt-btn" class="btn small primary action-btn">Export .SRT</button>
-                                <button id="export-ass-btn" class="btn small primary action-btn">Export .ASS</button>
+                        <!-- Section 4: Export -->
+                        <div class="project-section">
+                            <div class="project-section-header">
+                                <span class="info-icon">📤</span> Export & Delivery
                             </div>
-                        </div>
+                            
+                            <!-- New: Render Settings Card -->
+                            <div class="project-card" style="margin-bottom: 12px;">
+                                <div class="project-section-header" style="color: #888; font-size: 10px; margin-bottom: 8px;">
+                                    🚀 Render Settings
+                                </div>
+                                <div style="display: flex; flex-direction: column; gap: 12px;">
+                                    <div class="input-with-label">
+                                        <label>Output Folder</label>
+                                        <div style="display: flex; gap: 8px;">
+                                            <input type="text" id="export-output-path" class="btn-premium outline" readonly style="flex: 1; text-align: left; padding: 10px; font-size: 10px; color: #888; cursor: default; height: 36px; background: rgba(255,255,255,0.02);" placeholder="Project folder (default)">
+                                            <button id="browse-output-dir-btn" class="btn-premium indigo" style="padding: 0 12px; font-size: 11px; height: 36px; white-space: nowrap;">Browse</button>
+                                        </div>
+                                    </div>
+                                    <div class="input-with-label">
+                                        <label>Quality (CRF: 0-51, lower is better)</label>
+                                        <input type="number" id="export-crf" value="32" min="0" max="51" class="btn-premium outline" style="width: 100%; text-align: left; padding-left: 12px;">
+                                    </div>
+                                    <div class="input-with-label">
+                                        <label>Render Speed (Preset)</label>
+                                        <div id="export-preset-chips" class="segmented-control-premium" style="margin-bottom: 0; flex-wrap: wrap; height: auto;">
+                                            <button class="segment-btn active" data-value="ultrafast">ultrafast</button>
+                                            <button class="segment-btn" data-value="faster">faster</button>
+                                            <button class="segment-btn" data-value="fast">fast</button>
+                                            <button class="segment-btn" data-value="medium">medium</button>
+                                            <button class="segment-btn" data-value="slow">slow</button>
+                                            <button class="segment-btn" data-value="veryslow">veryslow</button>
+                                        </div>
+                                        <input type="hidden" id="export-preset" value="ultrafast">
+                                    </div>
+                                </div>
+                            </div>
 
-                        <div class="control-group">
-                            <label>Final Rendering</label>
-                            <button id="export-video-btn" class="btn small primary btn-glow full-width-btn" title="Render video with subtitles">Export Video</button>
+                            <div class="btn-group-grid">
+                                <button id="export-srt-btn" class="btn-premium outline">
+                                    <span>📄</span> .SRT
+                                </button>
+                                <button id="export-ass-btn" class="btn-premium outline">
+                                    <span>📄</span> .ASS
+                                </button>
+                                
+                                <button id="export-video-btn" class="btn-premium emerald full-width large-hero" title="Render video with subtitles">
+                                    <span>🚀</span> Export Final Video
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -542,6 +632,10 @@
                     <input type="checkbox" id="video-timeline-toggle" checked style="cursor: pointer;">
                     <label for="video-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Video</label>
                 </div>
+                <div class="checkbox-toggle-group">
+                    <input type="checkbox" id="bg-timeline-toggle" checked style="cursor: pointer;">
+                    <label for="bg-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Bgs</label>
+                </div>
 
                 <button id="toggle-markers-btn" class="btn small" title="Toggle Markers Visibility">Show Markers</button>
                 <button id="clear-markers-btn" class="btn small" title="Clear All Markers">Clear Markers</button>
@@ -597,9 +691,83 @@
                 <span id="render-percentage">0%</span>
                 <span id="render-time-stat">00:00 / 00:00</span>
             </div>
-            <p id="render-detail">FFmpeg is encoding your typography video.</p>
-            <div class="modal-actions">
-                <button id="close-render-modal-btn" class="btn primary hidden">Fantastic!</button>
+            
+            <!-- New: Live Render Info -->
+            <div id="live-render-panel" class="project-card" style="margin-top: 10px; padding: 10px; background: rgba(255,255,255,0.02); border-style: dashed; border-color: rgba(255,255,255,0.1);">
+                <div style="display: flex; justify-content: space-between; font-size: 10px; color: #888;">
+                    <span>🎨 CRF: <b id="live-crf" style="color: #eee;">-</b></span>
+                    <span>⚡ Preset: <b id="live-preset" style="color: #eee;">-</b></span>
+                    <span>⏱️ Elapsed: <b id="live-timer" style="color: #eee;">0.0s</b></span>
+                </div>
+            </div>
+            
+            <div id="render-success-layout" class="hidden" style="display: grid; grid-template-columns: 1fr 240px; grid-template-rows: auto auto; gap: 15px; margin-top: 20px; text-align: left;">
+                <!-- Row 1, Col 1: Stats -->
+                <div id="post-render-stats" class="project-card" style="padding: 16px; background: rgba(255,255,255,0.02); border-color: rgba(255,255,255,0.1); margin-top: 0;">
+                    <div style="font-size: 10px; color: #888; text-transform: uppercase; margin-bottom: 12px; letter-spacing: 1px;">📊 Export Details</div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; font-size: 11px;">
+                        <div class="stat-row">
+                            <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">TIME</span>
+                            <b id="stat-time" style="color: #4ade80; font-size: 13px;">-</b>
+                        </div>
+                        <div class="stat-row">
+                            <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">SIZE</span>
+                            <b id="stat-size" style="color: #4ade80; font-size: 13px;">-</b>
+                        </div>
+                        <div class="stat-row">
+                            <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">CRF</span>
+                            <b id="stat-crf" style="color: #eee;">-</b>
+                        </div>
+                        <div class="stat-row">
+                            <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">PRESET</span>
+                            <b id="stat-preset" style="color: #eee;">-</b>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Row 2, Col 1: Actions & Success Message -->
+                <div style="display: flex; flex-direction: column; justify-content: space-between; padding: 16px; background: rgba(74, 222, 128, 0.05); border: 1px solid rgba(74, 222, 128, 0.1); border-radius: 8px;">
+                    <div>
+                        <div style="color: #4ade80; font-weight: bold; font-size: 14px; margin-bottom: 4px;">✨ Export Successful!</div>
+                        <div id="render-detail-success" style="font-size: 10px; color: #888;">Project saved and ready to share.</div>
+                    </div>
+                    <div style="display: flex; gap: 8px; margin-top: 15px;">
+                        <button id="play-rendered-video-btn" class="btn-premium emerald" style="flex: 1; height: 36px; font-size: 11px; padding: 0;">▶️ Play</button>
+                        <button id="close-render-modal-btn" class="btn-premium outline" style="flex: 1; height: 36px; font-size: 11px; padding: 0;">Fantastic!</button>
+                    </div>
+                </div>
+
+                <!-- Row 1 & 2, Col 2: Preview (Spanning both rows) -->
+                <div id="render-preview-container" class="project-card" style="grid-column: 2; grid-row: 1 / span 2; padding: 0; background: #000; border: 1px solid #333; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5); position: relative; margin-top: 0; aspect-ratio: 9/16; display: flex; align-items: center; justify-content: center;">
+                    <video id="render-preview-video" style="width: auto; height: 100%; aspect-ratio: 9/16; object-fit: contain; display: block; background: #000;"></video>
+                    
+                    <!-- Top Ribbon: Preview Label -->
+                    <div style="position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 4px; font-size: 8px; color: #4ade80; pointer-events: none; border: 1px solid rgba(74, 222, 128, 0.3); z-index: 10;">
+                        PREVIEW
+                    </div>
+
+                    <!-- Center Play Button (Large, disappears when playing) -->
+                    <button id="preview-play-btn" style="position: absolute; width: 44px; height: 44px; border-radius: 50%; background: rgba(74, 222, 128, 0.9); border: none; color: #000; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5); transition: all 0.2s; z-index: 5;">▶</button>
+
+                    <!-- Bottom Controls Bar (Glassmorphism) -->
+                    <div id="preview-controls-bar" style="position: absolute; bottom: 8px; left: 8px; right: 8px; height: 36px; background: rgba(0,0,0,0.6); backdrop-filter: blur(10px); border-radius: 6px; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; padding: 0 8px; gap: 8px; z-index: 11; transition: opacity 0.3s;">
+                        <button id="preview-mini-play-btn" style="background: none; border: none; color: #eee; font-size: 12px; cursor: pointer; width: 24px; display: flex; align-items: center; justify-content: center;">▶</button>
+                        
+                        <div style="flex: 1; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; position: relative;">
+                            <input type="range" id="preview-seek-bar" min="0" max="100" value="0" style="position: absolute; width: 100%; height: 100%; top: 0; left: 0; opacity: 0; cursor: pointer; z-index: 2;">
+                            <div id="preview-seek-progress" style="height: 100%; width: 0%; background: #4ade80; border-radius: 2px; position: absolute; top: 0; left: 0; pointer-events: none;"></div>
+                        </div>
+
+                        <button id="preview-mute-btn" style="background: none; border: none; color: #eee; font-size: 12px; cursor: pointer; width: 24px; display: flex; align-items: center; justify-content: center;">🔊</button>
+                        <button id="preview-fs-btn" style="background: none; border: none; color: #eee; font-size: 12px; cursor: pointer; width: 24px; display: flex; align-items: center; justify-content: center;">⛶</button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- This detail is only shown during render -->
+            <p id="render-detail" style="margin-top: 15px; font-size: 12px; color: #888;">FFmpeg is encoding your typography video.</p>
+            <div id="modal-actions-base" class="modal-actions" style="margin-top: 15px;">
+                <!-- Original buttons can stay here for 'cancel' state, but they are hidden during success by the grid -->
             </div>
         </div>
     </div>

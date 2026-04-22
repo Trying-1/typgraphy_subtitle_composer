@@ -1,7 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+
+// Force native system dialogs on Linux via XDG Desktop Portal
+process.env.GTK_USE_PORTAL = '1';
 
 let configPromise = Promise.resolve();
 
@@ -88,27 +91,37 @@ ipcMain.handle('get-config', async () => {
 });
 
 ipcMain.handle('open-media-file', async () => {
+    const config = loadConfig();
     const result = await dialog.showOpenDialog({
         properties: ['openFile'],
+        defaultPath: config.lastMediaDir || undefined,
         filters: [
             { name: 'Media Files', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'mp4', 'mov', 'avi', 'mkv', 'webm'] }
         ]
     });
     if (result.canceled) return null;
     const filePath = result.filePaths[0];
-    saveConfig({ lastFile: filePath });
+    const lastDir = path.dirname(filePath);
+    saveConfig({ lastFile: filePath, lastMediaDir: lastDir });
     return filePath;
 });
 
 ipcMain.handle('open-bg-image', async (event, allowMulti = false) => {
+    const config = loadConfig();
     const result = await dialog.showOpenDialog({
         properties: allowMulti ? ['openFile', 'multiSelections'] : ['openFile'],
+        defaultPath: config.lastImageDir || undefined,
         filters: [
             { name: 'Images', extensions: ['jpg', 'png', 'jpeg', 'webp'] }
         ]
     });
     if (result.canceled) return null;
-    return allowMulti ? result.filePaths : result.filePaths[0];
+    const paths = result.filePaths;
+    if (paths.length > 0) {
+        const lastDir = path.dirname(paths[0]);
+        saveConfig({ lastImageDir: lastDir });
+    }
+    return allowMulti ? paths : paths[0];
 });
 
 ipcMain.handle('open-multiple-bg-images', async () => {
@@ -341,6 +354,23 @@ ipcMain.handle('save-project-paths', async (event, paths) => {
     saveConfig({ projectPaths: paths });
 });
 
+ipcMain.handle('save-canvas-color', async (event, color) => {
+    saveConfig({ canvasColor: color });
+});
+
+ipcMain.handle('select-output-directory', async () => {
+    const result = await dialog.showOpenDialog({
+        properties: ['openDirectory'],
+        title: 'Select Output Directory for Videos'
+    });
+    if (result.canceled) return null;
+    return result.filePaths[0];
+});
+
+ipcMain.handle('save-output-directory', async (event, dirPath) => {
+    saveConfig({ outputDirectory: dirPath });
+});
+
 ipcMain.handle('save-last-file', async (event, filePath) => {
     saveConfig({ lastFile: filePath });
 });
@@ -358,8 +388,10 @@ ipcMain.handle('save-srt', async (event, srtContent) => {
 });
 
 ipcMain.handle('import-tts-json', async () => {
+    const config = loadConfig();
     const result = await dialog.showOpenDialog({
         properties: ['openFile'],
+        defaultPath: config.lastSubDir || undefined,
         filters: [
             { name: 'Subtitle Files', extensions: ['json', 'srt', 'ass', 'ssa'] },
             { name: 'Advanced Substation Alpha', extensions: ['ass', 'ssa'] },
@@ -372,6 +404,8 @@ ipcMain.handle('import-tts-json', async () => {
 
     try {
         const filePath = result.filePaths[0];
+        const lastDir = path.dirname(filePath);
+        saveConfig({ lastSubDir: lastDir });
         const content = fs.readFileSync(filePath, 'utf-8');
         return { content, filePath };
     } catch (e) {
@@ -405,11 +439,40 @@ ipcMain.handle('export-video', async (event, data) => {
         bgPosY = 50, 
         backgrounds = [], 
         videoSegments = [],
-        overlays = [] 
+        overlays = [],
+        crf = '21',
+        preset = 'fast',
+        outputDirectory = null
     } = data;
     
-    console.log('--- EXPORT START: ANTIGRAVITY_HACK ---', { videoPath, audioPath, overlayCount: overlays.length });
-    const outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
+    console.log('--- EXPORT START: ANTIGRAVITY_HACK ---', { videoPath, audioPath, overlayCount: overlays.length, outputDirectory });
+    
+    // 1. Validate all input files exist
+    const filesToCheck = [];
+    if (videoPath) filesToCheck.push({ path: videoPath, label: 'Base Video' });
+    if (audioPath) filesToCheck.push({ path: audioPath, label: 'Audio' });
+    
+    backgrounds.forEach((bg, i) => {
+        if (bg.path && !bg.path.startsWith('color:')) filesToCheck.push({ path: bg.path, label: `Background Image (${i})` });
+    });
+    
+    videoSegments.forEach((seg, i) => {
+        if (seg.path) filesToCheck.push({ path: seg.path, label: `Video Segment (${i})` });
+    });
+    
+    overlays.forEach((ov, i) => {
+        if (ov.path) filesToCheck.push({ path: ov.path, label: `Overlay Asset (${i})` });
+    });
+
+    for (const file of filesToCheck) {
+        if (!fs.existsSync(file.path)) {
+            return { success: false, error: `Missing File: ${file.label} not found at "${file.path}". Please check if you have moved or deleted it.` };
+        }
+    }
+    let outputDir = outputDirectory;
+    if (!outputDir || !fs.existsSync(outputDir)) {
+        outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
+    }
     
     // Normalize color
     const normalizedColor = canvasColor.replace('#', '0x');
@@ -479,35 +542,38 @@ ipcMain.handle('export-video', async (event, data) => {
                         filterStr += `[${inputIndex}:v]format=yuva420p[vbgsrc${index}];`;
                     } else {
                         args.push('-loop', '1', '-i', bg.path);
-                        // Standard Transform Chain: Cover -> Scale -> Rotate
+                        // Standard Transform Chain: Scale to cover base -> Scale custom -> Rotate
+                        // We use quotes around expressions and ensure integer dimensions with round()
                         filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
-                                     `scale=iw*${vScale}:ih*${vScale},` +
-                                     `rotate=${vRot}*PI/180:c=none:ow='hypot(iw,ih)':oh=ow[vbgsrc${index}];`;
+                                     `scale='round(iw*${vScale})':-1,` +
+                                     `rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'[vbgsrc${index}];`;
                     }
 
-                    filterStr += `${lastOutput}[vbgsrc${index}]overlay=x=(${targetW}*${vX}/100)-(w/2):y=(${targetH}*${vY}/100)-(h/2):enable='between(t,${bg.start},${bg.end})'${outputName};`;
+                    filterStr += `${lastOutput}[vbgsrc${index}]overlay=x='(${targetW}*${vX}/100)-(w/2)':y='(${targetH}*${vY}/100)-(h/2)':enable='between(t,${bg.start},${bg.end})'${outputName};`;
                     lastOutput = outputName;
                 });
             }
 
             // 1.5 Video Segments
             if (videoSegments && videoSegments.length > 0) {
-                // Sort by track descending to ensure correct Z-order layering (higher tracks on top/rendered later)
                 const sortedSegments = [...videoSegments].sort((a, b) => (b.track || 0) - (a.track || 0));
                 
                 sortedSegments.forEach((seg, index) => {
                     const inputIndex = currentInputIdx++;
                     const outputName = `[vseg${index}]`;
+                    const vX = seg.x ?? 50;
+                    const vY = seg.y ?? 50;
+                    const vScale = seg.scale ?? 1.0;
+                    const vRot = seg.rotation ?? 0;
                     
                     args.push('-i', seg.path);
                     
-                    // Transform Chain: Cover -> Scale -> Rotate -> Sync Time
                     filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
-                                 `scale=iw*${seg.scale ?? 1.0}:ih*${seg.scale ?? 1.0},` +
-                                 `rotate=${seg.rotation ?? 0}*PI/180:c=none:ow='hypot(iw,ih)':oh=ow,` +
+                                 `scale='round(iw*${vScale})':-1,` +
+                                 `rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)',` +
                                  `setpts=PTS-STARTPTS+${seg.start}/TB[vsegsrc${index}];`;
                     
-                    filterStr += `${lastOutput}[vsegsrc${index}]overlay=x=(${targetW}*${seg.x ?? 50}/100)-(w/2):y=(${targetH}*${seg.y ?? 50}/100)-(h/2):enable='between(t,${seg.start},${seg.end})'${outputName};`;
+                    filterStr += `${lastOutput}[vsegsrc${index}]overlay=x='(${targetW}*${vX}/100)-(w/2)':y='(${targetH}*${vY}/100)-(h/2)':enable='between(t,${seg.start},${seg.end})'${outputName};`;
                     lastOutput = outputName;
                 });
             }
@@ -564,11 +630,12 @@ ipcMain.handle('export-video', async (event, data) => {
                 args.push('-shortest');
             }
             
-            args.push('-c:v', 'libx264', '-crf', '21', '-preset', 'fast', '-c:a', 'aac', '-b:a', '192k', outputVideoPath);
+            args.push('-c:v', 'libx264', '-crf', crf, '-preset', preset, '-c:a', 'aac', '-b:a', '192k', outputVideoPath);
 
             console.log('FFmpeg Args:', args.join(' '));
             console.log('Filter Graph:', filterStr);
 
+            const startTime = Date.now();
             const ffmpeg = spawn('ffmpeg', args);
             let fullStderr = '';
 
@@ -589,7 +656,23 @@ ipcMain.handle('export-video', async (event, data) => {
             ffmpeg.on('close', (code) => {
                 if (fs.existsSync(tempAssPath)) fs.unlinkSync(tempAssPath);
                 if (code === 0) {
-                    resolve({ success: true, path: outputVideoPath });
+                    const endTime = Date.now();
+                    const processingTime = (endTime - startTime) / 1000;
+                    let fileSize = 0;
+                    try {
+                        const stats = fs.statSync(outputVideoPath);
+                        fileSize = stats.size;
+                    } catch (e) {
+                        console.error('Error getting file size:', e);
+                    }
+                    resolve({ 
+                        success: true, 
+                        path: outputVideoPath, 
+                        processingTime, 
+                        fileSize,
+                        crf,
+                        preset
+                    });
                 } else {
                     console.error('FFmpeg Stderr:', fullStderr);
                     resolve({ success: false, error: `FFmpeg failed (code ${code}). See console for details.` });
@@ -614,5 +697,21 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
+    }
+});
+ipcMain.handle('open-file-in-system', async (event, filePath) => {
+    if (!filePath) return;
+    try {
+        await shell.openPath(filePath);
+    } catch (e) {
+        console.error('Failed to open file:', e);
+    }
+});
+
+ipcMain.handle('restore-menu-bar', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) {
+        win.setMenuBarVisibility(true);
+        win.setFullScreen(false);
     }
 });
