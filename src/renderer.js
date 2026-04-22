@@ -1414,6 +1414,8 @@ function applySubStyle(el, sub, currentTime = 0) {
         el.style.opacity = isSelected ? '1' : '0'; // 🚀 NEW: Make hitbox visible with border if selected
         
         if (isSelected) {
+            el.style.color = 'transparent'; // Hide the HTML text to prevent ghosting over JASSUB
+            el.style.textShadow = 'none';   // Hide the text shadow as well
             el.style.outline = '1.5px solid #ffcc00';
             el.style.outlineOffset = '2px';
             el.style.backgroundColor = 'rgba(255, 204, 0, 0.1)';
@@ -4655,7 +4657,12 @@ function renderRecentColors() {
                     if (input === subShadowX || input === subShadowXInput) sub.shadowX = parseInt(val);
                     if (input === subShadowY || input === subShadowYInput) sub.shadowY = parseInt(val);
                     if (input === subShadowBlur || input === subShadowBlurInput) sub.shadowBlur = parseInt(val);
-                    if (input === subShadowEnabled) sub.shadowEnabled = checked;
+                    if (input === subShadowEnabled) {
+                        sub.shadowEnabled = checked;
+                        if (checked && (sub.shadowColor === '#00000000' || !sub.shadowColor)) {
+                            sub.shadowColor = '#000000cc'; // Default to visible black shadow
+                        }
+                    }
                     if (input === animKaraokePop) sub.karaokePop = checked;
                     if (input === subPosXInput || input === subPosXSlider) sub.x = parseFloat(val) / 100;
                     if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val) / 100;

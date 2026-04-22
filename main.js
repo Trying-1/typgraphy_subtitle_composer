@@ -161,18 +161,18 @@ function buildKfExpr(overlay, prop, defaultVal, targetSize = null) {
     if (targetSize) expr = `${targetSize}*${safeDefault}/100`;
 
     // Process keyframes into nested if-expressions
-    // We iterate backwards to build the nested structure
-    // Logic: if(between(t, t1, t2), v1 + (v2-v1)*(t-t1)/(t2-t1), fallback)
+    // Match preview behavior: SNAP before first KF, LERP between KFs, HOLD after last KF
     
-    // First, handle the tail (after last keyframe)
+    // Tail: after last keyframe, hold last KF value
     const lastKf = kfs[kfs.length - 1];
     let tailVal = lastKf[prop] !== undefined ? lastKf[prop] : defaultVal;
     if (targetSize) tailVal = `${targetSize}*${tailVal}/100`;
     expr = `${tailVal}`;
 
-    for (let i = kfs.length - 1; i >= 0; i--) {
+    // Lerp between consecutive keyframes (i > 0 only — no base-to-first interpolation)
+    for (let i = kfs.length - 1; i > 0; i--) {
+        const k1 = kfs[i - 1];
         const k2 = kfs[i];
-        const k1 = i > 0 ? kfs[i - 1] : { timeOffset: 0, [prop]: defaultVal }; // Anchor at start
 
         const t1 = start + k1.timeOffset;
         const t2 = start + k2.timeOffset;
@@ -193,8 +193,14 @@ function buildKfExpr(overlay, prop, defaultVal, targetSize = null) {
         }
     }
 
-    // Finally, handle the head (before first keyframe if it doesn't start at 0)
-    // Actually our anchor at start handles it.
+    // Head: before first keyframe, SNAP to first KF value (matches KeyframeEngine preview)
+    const firstKf = kfs[0];
+    const firstKfTime = start + firstKf.timeOffset;
+    if (firstKf.timeOffset > 0) {
+        let headVal = firstKf[prop] !== undefined ? firstKf[prop] : safeDefault;
+        if (targetSize) headVal = `${targetSize}*${headVal}/100`;
+        expr = `if(lt(t,${firstKfTime.toFixed(3)}),${headVal},${expr})`;
+    }
     
     return expr;
 }
