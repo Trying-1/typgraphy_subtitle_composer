@@ -155,6 +155,14 @@
                                 </div>
                             </div>
                             <div class="control-group">
+                                <label>Text Case: </label>
+                                <div id="sub-case-chips" class="chip-container mini">
+                                    <button class="chip active" data-value="normal">Aa</button>
+                                    <button class="chip" data-value="uppercase">AA</button>
+                                    <button class="chip" data-value="lowercase">aa</button>
+                                </div>
+                            </div>
+                            <div class="control-group">
                                 <div class="section-actions-row">
                                     <label>Font: </label>
                                     <button id="import-font-btn" class="btn mini-action-btn" title="Import Font (.ttf, .otf)">+ Add</button>
@@ -240,6 +248,71 @@
                             <span class="help-text-mini" style="font-size: 9px; margin-top: 4px; display: block; opacity: 0.7;">
                                 Accumulates selected words vertically (Inverted Stack).
                             </span>
+                        </div>
+
+                        <div class="control-group" style="padding-top: 10px; border-top: 1px solid #333; margin-top: 10px;">
+                            <div class="section-actions-row">
+                                <label style="color: #4ade80;">Global Audio Visualizer: </label>
+                                <div class="premium-switch">
+                                    <input type="checkbox" id="anim-visualizer-enabled">
+                                    <label for="anim-visualizer-enabled"></label>
+                                </div>
+                            </div>
+                            <span class="help-text-mini" style="font-size: 9px; display: block; opacity: 0.7; margin-bottom: 5px;">
+                                Renders amplitude-reactive rectangular boxes over your video.
+                            </span>
+                            <div class="size-inputs-row" style="margin-top: 8px;">
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Bars</span>
+                                    <input type="number" id="vis-bar-count" value="5" min="1" max="400" style="width: 100%;">
+                                </div>
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Color</span>
+                                    <input type="color" id="vis-bar-color" value="#ffffff" style="width: 100%; padding: 0; height: 26px; border-radius: 4px; cursor: pointer;">
+                                </div>
+                            </div>
+                            <div class="size-inputs-row" style="margin-top: 8px;">
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Width (px)</span>
+                                    <input type="number" id="vis-bar-width" value="20" min="2" max="100" style="width: 100%;">
+                                </div>
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Max Height (px)</span>
+                                    <input type="number" id="vis-bar-height" value="100" min="10" max="1000" style="width: 100%;">
+                                </div>
+                            </div>
+                            <div class="size-inputs-row" style="margin-top: 8px;">
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Gap (px)</span>
+                                    <input type="number" id="vis-bar-gap" value="10" min="0" max="200" style="width: 100%;">
+                                </div>
+                                <div style="flex:1">
+                                    <span class="help-text-mini">Vertical Mirror</span>
+                                    <div class="premium-switch" style="margin-top:2px;">
+                                        <input type="checkbox" id="vis-bar-mirror">
+                                        <label for="vis-bar-mirror"></label>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="control-group" style="margin-top: 10px; border-top: 1px dotted #444; padding-top: 10px;">
+                                <div class="section-actions-row">
+                                    <span class="help-text-mini">Horizontal Position (X%)</span>
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <span id="vis-pos-x-val" class="help-text-mini" style="color:#4ade80">50%</span>
+                                        <button id="vis-reset-x" class="mini-tool-btn" style="padding: 0 4px; font-size: 10px; height: 16px; min-width: 16px; border-radius: 4px;" title="Reset X to 50%">↺</button>
+                                    </div>
+                                </div>
+                                <input type="range" id="vis-pos-x" min="0" max="100" value="50" class="premium-slider" style="width: 100%;">
+                                
+                                <div class="section-actions-row" style="margin-top: 5px;">
+                                    <span class="help-text-mini">Vertical Position (Y%)</span>
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <span id="vis-pos-y-val" class="help-text-mini" style="color:#4ade80">90%</span>
+                                        <button id="vis-reset-y" class="mini-tool-btn" style="padding: 0 4px; font-size: 10px; height: 16px; min-width: 16px; border-radius: 4px;" title="Reset Y to 90%">↺</button>
+                                    </div>
+                                </div>
+                                <input type="range" id="vis-pos-y" min="0" max="100" value="90" class="premium-slider" style="width: 100%;">
+                            </div>
                         </div>
 
                         <div class="animation-preview-vibe" style="margin-top: 20px;">
@@ -493,8 +566,15 @@
 
                         <!-- Section 2: Management -->
                         <div class="project-section">
-                            <div class="project-section-header">
-                                <span class="info-icon">⚙️</span> Project Management
+                            <div class="project-section-header" style="display: flex; justify-content: space-between; align-items: center;">
+                                <div><span class="info-icon">⚙️</span> Project Management</div>
+                                <div style="display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 2px 6px; background: rgba(139, 92, 246, 0.1); border-radius: 4px; border: 1px solid rgba(139, 92, 246, 0.15);" title="Auto-link matching subtitles from /json/ folder">
+                                    <span style="font-size: 9px; font-weight: bold; color: #a78bfa; text-transform: uppercase; letter-spacing: 0.5px;">Auto Link</span>
+                                    <div class="premium-switch">
+                                        <input type="checkbox" id="auto-import-sub-toggle" checked>
+                                        <label for="auto-import-sub-toggle"></label>
+                                    </div>
+                                </div>
                             </div>
                             <div class="btn-group-grid">
                                 <button id="new-project-btn" class="btn-premium rose full-width">
@@ -507,6 +587,7 @@
                                 <button id="clear-audio-btn" class="btn-premium outline" title="Unload Audio Source">
                                     <span>❌</span> Clear
                                 </button>
+                                
                                 
                                 <button id="import-subtitles-btn" class="btn-premium indigo" title="Append subtitles from file">
                                     <span>📥</span> Import
@@ -868,6 +949,7 @@
     <script src="lib/audioAssetManager.js"></script>
     <script src="lib/audioTimelineManager.js"></script>
     <script src="lib/videoTransformManager.js"></script>
+    <script src="lib/audioVisualizer.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

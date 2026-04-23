@@ -91,6 +91,9 @@ class AudioTimelineManager {
     }
 
     load(segments) {
+        // Clear existing playback pool before loading new state
+        this.stopAll();
+        
         if (Array.isArray(segments)) {
             this.segments = segments.map(seg => ({
                 ...seg,

@@ -270,12 +270,20 @@ ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
         const fullPath = path.join(assetsDir, f);
         let familyName = path.parse(f).name; // Default fallback
         
+        let nameData = { full: '', family: '', style: '', postscript: '' };
         try {
-            // Use fc-query to extract the FULL font name (Family + Style)
-            // This is slow, so we cache it!
-            const output = execSync(`fc-query -f "%{fullname}" "${fullPath}"`, { encoding: 'utf-8' });
-            if (output && output.trim()) {
-                familyName = output.split(',')[0].trim();
+            nameData.full = execSync(`fc-scan --format "%{fullname[0]}\\n" "${fullPath}"`, { encoding: 'utf-8' }).split('\n')[0].trim();
+            nameData.family = execSync(`fc-scan --format "%{family[0]}\\n" "${fullPath}"`, { encoding: 'utf-8' }).split('\n')[0].trim();
+            nameData.style = execSync(`fc-scan --format "%{style[0]}\\n" "${fullPath}"`, { encoding: 'utf-8' }).split('\n')[0].trim();
+            nameData.postscript = execSync(`fc-scan --format "%{postscriptname[0]}\\n" "${fullPath}"`, { encoding: 'utf-8' }).split('\n')[0].trim();
+            
+            if (nameData.full && !nameData.full.includes('?')) {
+                familyName = nameData.full;
+            } else if (nameData.family) {
+                familyName = nameData.family;
+                if (nameData.style && nameData.style !== 'Regular') {
+                    familyName += ` ${nameData.style}`;
+                }
             }
         } catch (e) {
             console.warn(`Could not query font name for ${f}, using filename fallback.`, e);
@@ -284,7 +292,8 @@ ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
         return {
             name: familyName, 
             fileName: f,
-            path: fullPath
+            path: fullPath,
+            metadata: nameData // Include raw bits for aliasing
         };
     });
 
@@ -444,6 +453,20 @@ ipcMain.handle('import-tts-json', async () => {
         return { content, filePath };
     } catch (e) {
         console.error('Failed to read subtitle file', e);
+        return null;
+    }
+});
+
+ipcMain.handle('check-file-exists', async (event, filePath) => {
+    return fs.existsSync(filePath);
+});
+
+ipcMain.handle('read-file-content', async (event, filePath) => {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        return fs.readFileSync(filePath, 'utf-8');
+    } catch (e) {
+        console.error('Failed to read file:', filePath, e);
         return null;
     }
 });

@@ -165,16 +165,40 @@ function initJassub() {
         // Minimal valid ASS content to satisfy the parser during initialization
         const minimalAss = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080';
 
+        const availableFonts = {
+            'liberation sans': defaultFontUrl,
+            'arial': defaultFontUrl // Standard fallback
+        };
+
+        if (cachedFonts && cachedFonts.length > 0) {
+            cachedFonts.forEach(f => {
+                // Encode path for file:// URI safety
+                const pathUrl = `file://${f.path.replace(/\\/g, '/')}`;
+                
+                // --- BUCKSHOT MAPPING ---
+                // We register every possible name this font might be known by
+                // to the same file. This handles messy metadata flawlessly.
+                const namesToMap = new Set([
+                    f.name.toLowerCase(),
+                    f.fileName.toLowerCase(),
+                    (f.metadata?.full || '').toLowerCase(),
+                    (f.metadata?.family || '').toLowerCase(),
+                    (f.metadata?.postscript || '').toLowerCase()
+                ]);
+
+                namesToMap.forEach(n => {
+                    if (n) availableFonts[n] = pathUrl;
+                });
+            });
+        }
+
         jassubInstance = new JassubClass({
-            // video: mainVideo, // Removed: We will handle rendering manually for better editor control
             canvas: jassubCanvas,
             workerUrl: workerUrl,
             wasmUrl: wasmUrl,
-            modernWasmUrl: wasmUrl, // Fallback
+            modernWasmUrl: wasmUrl,
             subContent: minimalAss,
-            availableFonts: {
-                'liberation sans': defaultFontUrl
-            },
+            availableFonts: availableFonts,
             defaultFont: 'liberation sans',
             fonts: jassubFonts,
             debug: true
@@ -367,6 +391,7 @@ const subShadowBlurInput = document.getElementById('sub-shadow-blur-input');
 const subShadowEnabled = document.getElementById('sub-shadow-enabled');
 const subWrapInput = document.getElementById('sub-wrap');
 const subWrapSlider = document.getElementById('sub-wrap-slider');
+const subCaseChips = document.getElementById('sub-case-chips');
 const colorPalette = document.getElementById('color-palette');
 const sidebarResizer = document.getElementById('sidebar-resizer');
 const timelineResizer = document.getElementById('timeline-resizer');
@@ -693,8 +718,10 @@ document.addEventListener('mousemove', (e) => {
         // Axis Locking (Explicit X or Y keys only)
         if (isXKeyPressed) {
             mouseDY = 0; // Lock to horizontal
+            hasUsedXKeyAction = true;
         } else if (isYKeyPressed) {
             mouseDX = 0; // Lock to vertical
+            hasUsedYKeyAction = true;
         }
         
         // Convert pixel delta to normalized delta (0.0 - 1.0)
@@ -709,37 +736,41 @@ document.addEventListener('mousemove', (e) => {
         let snapY = null;
         const SNAP_THRESHOLD = 0.015; // 1.5% sensitivity
 
-        // Candidates: Center (0.5) and Other active subs
-        const candidatesX = [0.5];
-        const candidatesY = [0.5];
-        
-        const otherVisibleSubs = subtitles.filter(s => 
-            time >= s.start && time <= s.end && 
-            String(s.id) !== String(activeSub.id)
-        );
-        otherVisibleSubs.forEach(s => {
-            if (s.x !== undefined) candidatesX.push(s.x);
-            if (s.y !== undefined) candidatesY.push(s.y);
-        });
+        // Snapping only active when user holds Q
+        if (isQDown) {
+            // Candidates: Center (0.5) and Other active subs
+            const candidatesX = [0.5];
+            const candidatesY = [0.5];
+            
+            const otherVisibleSubs = subtitles.filter(s => 
+                time >= s.start && time <= s.end && 
+                String(s.id) !== String(activeSub.id)
+            );
+            otherVisibleSubs.forEach(s => {
+                if (s.x !== undefined) candidatesX.push(s.x);
+                if (s.y !== undefined) candidatesY.push(s.y);
+            });
 
-        // Horizontal Snapping (Vertical Guide)
-        for (const cx of candidatesX) {
-            if (Math.abs(x - cx) < SNAP_THRESHOLD) {
-                snapX = cx;
-                break;
+            // Horizontal Snapping (Vertical Guide)
+            for (const cx of candidatesX) {
+                if (Math.abs(x - cx) < SNAP_THRESHOLD) {
+                    snapX = cx;
+                    break;
+                }
             }
-        }
-        // Vertical Snapping (Horizontal Guide)
-        for (const cy of candidatesY) {
-            if (Math.abs(y - cy) < SNAP_THRESHOLD) {
-                snapY = cy;
-                break;
+            // Vertical Snapping (Horizontal Guide)
+            for (const cy of candidatesY) {
+                if (Math.abs(y - cy) < SNAP_THRESHOLD) {
+                    snapY = cy;
+                    break;
+                }
             }
         }
 
         if (snapX !== null) {
             x = snapX;
             guideV.style.left = `${(x * 100).toFixed(2)}%`;
+
             guideV.classList.add('visible');
         } else {
             guideV.classList.remove('visible');
@@ -1500,6 +1531,9 @@ function updatePreview(time, skipVideoSync = false) {
         window.OverlayManager.currentTime = time;
         window.OverlayManager.renderCanvas(time);
     }
+    if (window.AudioVisualizer) {
+        window.AudioVisualizer.tick(time, getPeakAt);
+    }
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
     const primarySub = getActivePrimarySub(time);
     const secondarySubs = allActiveSubs.filter(s => s !== primarySub);
@@ -1674,6 +1708,12 @@ function updatePreview(time, skipVideoSync = false) {
             const activeFont = activeSub.fontOverride || '';
             subFontOverride.querySelectorAll('.font-chip').forEach(c => {
                 c.classList.toggle('active', c.dataset.value === activeFont);
+            });
+
+            // Sync Case Chips
+            const activeCase = activeSub.textCase || 'normal';
+            subCaseChips.querySelectorAll('.chip').forEach(c => {
+                c.classList.toggle('active', c.dataset.value === activeCase);
             });
 
             // Normalized to UI (0-100)
@@ -2838,6 +2878,7 @@ async function importSubtitleFile(shouldReplace = false) {
                             color: '#000000ff', // Standard black text
                             shadowColor: '#00000000', // No shadow by default on white for cleaner look
                             align: 'center',
+                            entranceEffect: 'glitch',
                             x: 50,
                             y: 50
                         });
@@ -2868,10 +2909,16 @@ async function importSubtitleFile(shouldReplace = false) {
         }))];
         subtitles.sort((a, b) => a.start - b.start);
         currentSubPath = filePath;
-        renderSubtitleList();
         renderSubtitleTrack();
         updateProjectFilesUI();
         ipcRenderer.invoke('save-subtitles', subtitles);
+
+        // Auto-Import Audio logic
+        const autoImportToggle = document.getElementById('auto-import-sub-toggle');
+        if (autoImportToggle && autoImportToggle.checked) {
+            tryAutoImportAudio(filePath);
+        }
+
         alert(`Successfully imported ${newSubtitles.length} subtitles.`);
     } else {
         alert('No valid subtitles found in the file.');
@@ -2899,6 +2946,7 @@ function parseSrt(data) {
                     color: '#000000ff',
                     shadowColor: '#00000000',
                     align: 'center',
+                    entranceEffect: 'glitch',
                     x: 50,
                     y: 50
                 });
@@ -2954,6 +3002,7 @@ function parseAss(content) {
                     shadowColor: '#00000000',
                     color: '#000000ff',
                     align: 'center',
+                    entranceEffect: 'glitch',
                     x: 50,
                     y: 50
                 };
@@ -3328,6 +3377,7 @@ document.getElementById('audio-timeline-toggle')?.addEventListener('change', (e)
 aspectRatioSelector.addEventListener('change', () => {
     const value = aspectRatioSelector.value;
     updateCanvasSize();
+    if (window.AudioVisualizer) window.AudioVisualizer.refresh();
     if (window.ipcRenderer) {
         window.ipcRenderer.invoke('save-aspect-ratio', value);
     }
@@ -3559,7 +3609,13 @@ function renderProjectAssets() {
 }
 
 // Keyboard Shortcuts
+let isQDown = false;
+
 window.addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() === 'q') {
+        isQDown = true;
+    }
+
     // 0. Bail out of ALL global shortcuts if typing in an input/textarea or contentEditable div
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) || document.activeElement.isContentEditable) {
         return;
@@ -3686,12 +3742,11 @@ window.addEventListener('keydown', (e) => {
             const firstSub = subtitles.find(s => selectedSubtitleIds.includes(s.id));
             const currentColor = firstSub ? (firstSub.color || '#000000') : '#000000';
 
-            // Capture original colors for cancellation
             const originalColors = new Map();
             subtitles.filter(s => selectedSubtitleIds.includes(s.id)).forEach(sub => {
                 originalColors.set(sub.id, sub.color);
             });
-
+            // ... color picker logic ...
             window.QuickColorPicker.show(
                 currentColor,
                 (hex) => {
@@ -3885,6 +3940,7 @@ window.addEventListener('keydown', (e) => {
                 color: '#000000ff',
                 shadowColor: '#00000000',
                 align: 'center',
+                entranceEffect: 'glitch',
                 track: finalTrack,
                 originalStart: currentStartTime,
                 originalEnd: end,
@@ -3927,6 +3983,10 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+    if (e.key.toLowerCase() === 'q') {
+        isQDown = false;
+    }
+
     const time = wavesurfer.getCurrentTime();
     const activeSub = getActivePrimarySub(time);
 
@@ -4019,6 +4079,7 @@ exportSrtBtn.addEventListener('click', async () => {
 // Font Mapping for ASS 
 function getFontName(val) {
     if (!val || val === 'system-ui') return 'Arial';
+    console.log(`[DEBUG] Font Mapping: "${val}"`);
     return val;
 }
 
@@ -4045,14 +4106,18 @@ function generateAssContent(options = {}) {
     
     assContent += '[V4+ Styles]\n';
     assContent += 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n';
-    assContent += `Style: Default,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,5,0,0,0,1\n`;
+    assContent += `Style: Default,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,2,2,0,0,0,1\n`;
     assContent += `Style: OpaqueBox,${selectedFont},50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,4,0,5,0,0,0,1\n\n`;
     
     assContent += '[Events]\n';
     assContent += 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
     
     subtitles.forEach((sub) => {
-        let text = sub.text.replace(/\n/g, '\\N');
+        let rawText = sub.text || '';
+        if (sub.textCase === 'uppercase') rawText = rawText.toUpperCase();
+        else if (sub.textCase === 'lowercase') rawText = rawText.toLowerCase();
+        
+        let text = rawText.replace(/\n/g, '\\N');
         let shadowText = text; // Version for the ghost layer
 
         const subScale = (sub.scale ?? 1.0);
@@ -4228,6 +4293,11 @@ function generateAssContent(options = {}) {
         const layerNum = (sub.track || 0)*2 + 1;
         assContent += `Dialogue: ${layerNum},${start},${end},${styleName},,${mL},${mR},0,,{${primaryTags}}${text}\n`;
     });
+    
+    if (window.AudioVisualizer && typeof getProjectDuration === 'function') {
+        const dur = getProjectDuration();
+        assContent += window.AudioVisualizer.generateAss(dur, getPeakAt, playResX, playResY);
+    }
     
     return assContent;
 }
@@ -4408,8 +4478,9 @@ newProjectBtn.addEventListener('click', () => {
         // Reset Project State
         subtitles = [];
         backgrounds = [];
+        videoSegments = []; // NEW: Clear video segments
         markers = [];
-        undoHistory = [];
+        undoHistory = []; // Using local rename to match history logic if needed, but let's stick to renderer globals
         redoHistory = [];
         selectedSubtitleIds = [];
         selectedBackgroundId = null;
@@ -4423,8 +4494,15 @@ newProjectBtn.addEventListener('click', () => {
         renderSubtitleTrack();
         renderSubtitleList();
         renderBackgroundTrack();
+        renderVideoTrack(); // NEW: Refresh video track UI
         renderMarkers();
         renderTimelineRuler();
+        
+        // Reset Managers
+        if (window.AudioTimelineManager) window.AudioTimelineManager.load([]);
+        if (window.AudioAssetManager) window.AudioAssetManager.load([]);
+        if (window.VideoAssetManager) window.VideoAssetManager.load([]);
+        if (window.OverlayManager) window.OverlayManager.load([]);
         
         // Reset Video/Audio Streams
         mainVideo.src = '';
@@ -4441,9 +4519,17 @@ newProjectBtn.addEventListener('click', () => {
         totalDurationEl.textContent = '00:00.00';
         
         updatePreview(0);
+        
+        // Persist Cleared State
         ipcRenderer.invoke('save-subtitles', []);
         ipcRenderer.invoke('save-backgrounds', []);
-        
+        ipcRenderer.invoke('save-video-segments', []);
+        ipcRenderer.invoke('save-audio-segments', []);
+        ipcRenderer.invoke('save-audio-assets', []);
+        ipcRenderer.invoke('save-video-assets', []);
+        ipcRenderer.invoke('save-mg-overlays', []); // NEW: Clear persistent overlays
+        ipcRenderer.invoke('save-project-paths', { video: null, audio: null, subtitles: null });
+
         // Inform user
         alert('New Project Initialized. Your workspace is ready for fresh assets.');
     }
@@ -4861,6 +4947,34 @@ subFontOverride.addEventListener('click', (e) => {
         
         // UI Sync: Highlight active chip
         subFontOverride.querySelectorAll('.font-chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
+        
+        updatePreview(wavesurfer.getCurrentTime());
+        syncJassub();
+    }
+});
+
+// Text Case Chip Listener
+subCaseChips.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+
+    const value = chip.dataset.value;
+    
+    let targetSubIds = selectedSubtitleIds;
+    if (targetSubIds.length === 0) {
+        const activeHead = getActivePrimarySub(wavesurfer.getCurrentTime());
+        if (activeHead) targetSubIds = [activeHead.id];
+    }
+
+    if (targetSubIds.length > 0) {
+        subtitles.forEach(sub => {
+            if (targetSubIds.includes(sub.id)) {
+                sub.textCase = value;
+            }
+        });
+        
+        // UI Sync: Highlight active chip
+        subCaseChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.value === value));
         
         updatePreview(wavesurfer.getCurrentTime());
         syncJassub();
@@ -5490,11 +5604,204 @@ async function loadMedia(filePath, forceSilentVideo = true) {
     currentMediaPath = filePath;
     updateProjectFilesUI();
 
+    // Auto-Import Subtitles logic
+    const autoImportToggle = document.getElementById('auto-import-sub-toggle');
+    if (autoImportToggle && autoImportToggle.checked && !isActuallyVideo) {
+        tryAutoImportSubtitles(filePath);
+    }
+
     // Trigger timeline refresh to catch new duration
     renderTimelineRuler();
     renderVideoTrack();
     renderSubtitleTrack();
     if (window.OverlayManager) window.OverlayManager.renderTimeline();
+}
+
+/**
+ * Helper to extract subtitle items from various JSON transcription formats (Whisper, etc.)
+ */
+function extractSubtitlesFromData(data) {
+    let rawItems = [];
+    if (Array.isArray(data)) {
+        rawItems = data;
+    } else if (data.words && Array.isArray(data.words)) {
+        rawItems = data.words;
+    } else if (data.segments && Array.isArray(data.segments)) {
+        rawItems = data.segments;
+    } else if (data.transcription && Array.isArray(data.transcription.words)) {
+        rawItems = data.transcription.words;
+    } else if (data.results && data.results.items) { // AWS/Other format
+        rawItems = data.results.items;
+    }
+
+    return rawItems
+        .filter(item => (item.text || item.word || item.content) && (item.start !== undefined || item.start_time !== undefined))
+        .map(item => {
+            const text = item.text || item.word || item.content;
+            const start = parseFloat(item.start ?? item.start_time);
+            const end = (item.end !== undefined || item.end_time !== undefined) 
+                ? parseFloat(item.end ?? item.end_time) 
+                : (item.duration !== undefined ? start + parseFloat(item.duration) : start + 1.5);
+            
+            return {
+                id: Date.now() + Math.random(),
+                start, end,
+                text: text.trim(),
+                color: '#000000ff',
+                shadowColor: '#00000000',
+                align: 'center',
+                x: 50, y: 50
+            };
+        });
+}
+
+/**
+ * Automates the discovery and loading of sister JSON subtitles.
+ * Robust Logic: /audio/file.mp3 -> /json/file_words.json (Case-insensitive)
+ */
+async function tryAutoImportSubtitles(audioPath) {
+    try {
+        console.log('[DEBUG] tryAutoImportSubtitles Logic Start:', audioPath);
+        
+        // Normalize slashes for processing
+        const normPath = audioPath.replace(/\\/g, '/');
+        const lastSlash = normPath.lastIndexOf('/');
+        if (lastSlash === -1) return;
+
+        const dirPath = normPath.substring(0, lastSlash);
+        const fileNameWithExt = normPath.substring(lastSlash + 1);
+        
+        const parentSlash = dirPath.lastIndexOf('/');
+        const folderName = dirPath.substring(parentSlash + 1).toLowerCase();
+        const baseDir = dirPath.substring(0, parentSlash);
+
+        if (folderName !== 'audio') {
+            console.log(`[DEBUG] Skipped: Parent folder is "${folderName}", expected "audio"`);
+            return;
+        }
+
+        const fileName = fileNameWithExt.split('.').slice(0, -1).join('.');
+        
+        // Try multiple companion patterns
+        const candidates = [
+            `${baseDir}/json/${fileName}_words.json`,
+            `${baseDir}/JSON/${fileName}_words.json`,
+            `${baseDir}/json/${fileName}.json`,
+            `${baseDir}/JSON/${fileName}.json`
+        ];
+
+        let foundJson = null;
+        for (const cand of candidates) {
+            if (await ipcRenderer.invoke('check-file-exists', cand)) {
+                foundJson = cand;
+                break;
+            }
+        }
+
+        if (!foundJson) {
+            console.log('[DEBUG] No companion JSON found in sibling /json/ folder.');
+            return;
+        }
+
+        // REDUNDANCY GUARD: Avoid re-importing if it's already the current sub path
+        if (foundJson === currentSubPath) {
+            console.log('[DEBUG] Auto-import skipped: This JSON is already the active subtitle file.');
+            return;
+        }
+
+        console.log('[DEBUG] Found companion JSON:', foundJson);
+        const content = await ipcRenderer.invoke('read-file-content', foundJson);
+        if (!content) return;
+
+        const data = JSON.parse(content);
+        const newSubtitles = extractSubtitlesFromData(data);
+
+        if (newSubtitles.length > 0) {
+            pushToHistory();
+            subtitles = [...subtitles, ...newSubtitles.map(s => ({ 
+                ...s, 
+                track: 0,
+                originalStart: s.start,
+                originalEnd: s.end
+            }))];
+            subtitles.sort((a, b) => a.start - b.start);
+            currentSubPath = foundJson;
+            
+            renderSubtitleList();
+            renderSubtitleTrack();
+            updateProjectFilesUI();
+            ipcRenderer.invoke('save-subtitles', subtitles);
+            
+            showToast(`⚡ Auto-Linked: ${newSubtitles.length} words found`);
+        } else {
+            console.log('[DEBUG] JSON found but no valid subtitle items extracted.');
+        }
+    } catch (e) {
+        console.error('[DEBUG] Auto-import (JSON) failed:', e);
+    }
+}
+
+/**
+ * Automates the discovery and loading of sister Audio.
+ * Robust Logic: /json/file_words.json -> /audio/file.mp3 (Case-insensitive)
+ */
+async function tryAutoImportAudio(jsonPath) {
+    try {
+        console.log('[DEBUG] tryAutoImportAudio Logic Start:', jsonPath);
+        
+        const normPath = jsonPath.replace(/\\/g, '/');
+        const lastSlash = normPath.lastIndexOf('/');
+        if (lastSlash === -1) return;
+
+        const dirPath = normPath.substring(0, lastSlash);
+        const fileNameWithExt = normPath.substring(lastSlash + 1);
+        
+        const parentSlash = dirPath.lastIndexOf('/');
+        const folderName = dirPath.substring(parentSlash + 1).toLowerCase();
+        const baseDir = dirPath.substring(0, parentSlash);
+
+        if (folderName !== 'json') {
+            console.log(`[DEBUG] Skipped: Parent folder is "${folderName}", expected "json"`);
+            return;
+        }
+
+        let fileName = fileNameWithExt.split('.').slice(0, -1).join('.');
+        // Strip common suffixes
+        if (fileName.toLowerCase().endsWith('_words')) {
+            fileName = fileName.substring(0, fileName.length - 6);
+        }
+
+        const audioExtensions = ['mp3', 'wav', 'm4a', 'aac'];
+        const folderAlts = ['audio', 'Audio', 'AUDIO'];
+        let foundAudio = null;
+
+        folderLoop:
+        for (const f of folderAlts) {
+            for (const ext of audioExtensions) {
+                const audioPath = `${baseDir}/${f}/${fileName}.${ext}`;
+                if (await ipcRenderer.invoke('check-file-exists', audioPath)) {
+                    foundAudio = audioPath;
+                    break folderLoop;
+                }
+            }
+        }
+
+        if (foundAudio) {
+            // REDUNDANCY GUARD: Avoid re-loading if it's already the current audio path
+            if (foundAudio === currentAudioPath) {
+                console.log('[DEBUG] Auto-import audio skipped: This Audio is already active.');
+                return;
+            }
+
+            console.log('[DEBUG] Found companion audio:', foundAudio);
+            loadMedia(foundAudio, false); 
+            showToast(`⚡ Auto-Linked: Project Audio found`);
+        } else {
+            console.log('[DEBUG] No companion audio found in sibling /audio/ folder.');
+        }
+    } catch (e) {
+        console.error('[DEBUG] Auto-import (Audio) failed:', e);
+    }
 }
 
 function updateProjectFilesUI() {
@@ -5814,6 +6121,7 @@ importFontBtn.addEventListener('click', async () => {
     const result = await ipcRenderer.invoke('import-fonts');
     if (result.success) {
         await initFonts(true); // Force real scan for new fonts
+        showToast('🔡 Fonts imported successfully!');
     }
 });
 // --- Render Settings: Preset Chips Logic ---
