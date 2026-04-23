@@ -39,8 +39,20 @@ class OverlayManager {
     }
 
     async importToLibrary() {
-        const filePaths = await ipcRenderer.invoke('open-bg-image', true); // Support multiple?
-        if (!filePaths || filePaths.length === 0) return;
+        console.log('[OverlayManager] importToLibrary called');
+        const ipc = window.ipcRenderer || (typeof ipcRenderer !== 'undefined' ? ipcRenderer : null);
+        if (!ipc) {
+            console.error('[OverlayManager] ipcRenderer not found!');
+            return;
+        }
+        console.log('[OverlayManager] Invoking open-bg-image...');
+        const filePaths = await ipc.invoke('open-bg-image', true); // Support multiple?
+        console.log('[OverlayManager] open-bg-image result:', filePaths);
+        
+        if (!filePaths || filePaths.length === 0) {
+            console.log('[OverlayManager] No files selected or canceled');
+            return;
+        }
         
         const paths = Array.isArray(filePaths) ? filePaths : [filePaths];
 

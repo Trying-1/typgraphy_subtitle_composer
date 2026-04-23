@@ -364,6 +364,9 @@
                             <button id="res-tab-videos" class="segment-btn" onclick="switchResourceSubtab('videos')">
                                 🎬 Videos
                             </button>
+                            <button id="res-tab-music" class="segment-btn" onclick="switchResourceSubtab('music')">
+                                🎵 Music/SFX
+                            </button>
                         </div>
                         
                         <!-- Section 2: Library Toolbar -->
@@ -394,6 +397,12 @@
                                 <!-- Populated by videoAssetManager.js -->
                             </div>
                         </div>
+                        
+                        <div id="subtab-music" class="resource-subtab-panel">
+                            <div id="music-assets-list" class="audio-assets-list luxe-scrollbar">
+                                <!-- Populated by audioAssetManager.js -->
+                            </div>
+                        </div>
 
                         <!-- Section 4: Placement Settings -->
                         <div class="project-section">
@@ -416,6 +425,41 @@
                                 <div id="asset-selection-status" style="font-size: 10px; color: #888; text-align: center; font-style: italic;">
                                     Select an asset to begin...
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- Audio Properties (Visible when an audio segment is selected) -->
+                        <div id="audio-props-panel" class="project-section hidden">
+                             <div class="project-section-header">
+                                <span class="info-icon">🔊</span> Audio Properties
+                            </div>
+                            <div class="placement-settings-card">
+                                <div class="control-group">
+                                    <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                                        <label>Instance Volume</label>
+                                        <span id="audio-vol-text" style="font-size: 10px; color: #8b5cf6;">100%</span>
+                                    </div>
+                                    <div class="size-inputs-row">
+                                        <input type="range" id="audio-volume-slider" min="0" max="2" step="0.01" value="1.0" class="size-slider">
+                                        <input type="number" id="audio-volume-input" value="100" min="0" max="200" style="width: 60px;">
+                                    </div>
+                                </div>
+                                <div class="control-group">
+                                    <label>Timing Scope</label>
+                                    <div class="size-inputs-row">
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">Start (s)</span>
+                                            <input type="number" id="audio-prop-start" step="0.1" min="0">
+                                        </div>
+                                        <div style="flex:1">
+                                            <span class="help-text-mini">End (s)</span>
+                                            <input type="number" id="audio-prop-end" step="0.1" min="0">
+                                        </div>
+                                    </div>
+                                </div>
+                                <button id="audio-remove-btn" class="btn-premium rose full-width outline" style="margin-top: 10px;">
+                                    <span>🗑️</span> Remove Segment
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -636,6 +680,10 @@
                     <input type="checkbox" id="bg-timeline-toggle" checked style="cursor: pointer;">
                     <label for="bg-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Bgs</label>
                 </div>
+                <div class="checkbox-toggle-group">
+                    <input type="checkbox" id="audio-timeline-toggle" checked style="cursor: pointer;">
+                    <label for="audio-timeline-toggle" class="ctrl-label" style="cursor: pointer;">Audio</label>
+                </div>
 
                 <button id="toggle-markers-btn" class="btn small" title="Toggle Markers Visibility">Show Markers</button>
                 <button id="clear-markers-btn" class="btn small" title="Clear All Markers">Clear Markers</button>
@@ -672,6 +720,20 @@
                     <div id="video-track-container" class="subtitle-track-container video-track-container">
                         <div id="video-track" class="subtitle-track video-track">
                             <!-- Video block will be rendered here -->
+                        </div>
+                    </div>
+                    <div id="audio-track-container" class="audio-track-timeline-container flex-col">
+                        <div class="audio-track-lane" data-track="0">
+                            <div class="track-gutter-label">A1</div>
+                            <div id="audio-track-0" class="subtitle-track audio-track"></div>
+                        </div>
+                        <div class="audio-track-lane" data-track="1">
+                            <div class="track-gutter-label">A2</div>
+                            <div id="audio-track-1" class="subtitle-track audio-track"></div>
+                        </div>
+                        <div class="audio-track-lane" data-track="2">
+                            <div class="track-gutter-label">A3</div>
+                            <div id="audio-track-2" class="subtitle-track audio-track"></div>
                         </div>
                     </div>
                     <div id="marker-layer" class="marker-layer">
@@ -721,6 +783,10 @@
                         <div class="stat-row">
                             <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">PRESET</span>
                             <b id="stat-preset" style="color: #eee;">-</b>
+                        </div>
+                        <div class="stat-row" style="grid-column: span 2; margin-top: 5px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.05);">
+                            <span style="color: #666; display: block; font-size: 9px; margin-bottom: 2px;">SAVED TO</span>
+                            <b id="stat-location" style="color: #aaa; font-size: 9px; word-break: break-all; font-weight: normal; line-height: 1.4;">-</b>
                         </div>
                     </div>
                 </div>
@@ -799,6 +865,8 @@
     <script src="lib/overlayPicker.js"></script>
     <script src="lib/overlayManager.js"></script>
     <script src="lib/videoAssetManager.js"></script>
+    <script src="lib/audioAssetManager.js"></script>
+    <script src="lib/audioTimelineManager.js"></script>
     <script src="lib/videoTransformManager.js"></script>
     <script src="renderer.js"></script>
 </body>

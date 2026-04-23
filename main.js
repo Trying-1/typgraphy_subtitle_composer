@@ -57,6 +57,13 @@ function loadConfig() {
     return {};
 }
 
+function getAssetsPath(...relative) {
+    const root = app.isPackaged 
+        ? path.join(process.resourcesPath, 'app.asar.unpacked')
+        : __dirname;
+    return path.join(root, 'assets', ...relative);
+}
+
 // Enable hot reload if in dev mode
 if (process.argv.includes('--dev')) {
     try {
@@ -129,6 +136,17 @@ ipcMain.handle('open-multiple-bg-images', async () => {
         properties: ['openFile', 'multiSelections'],
         filters: [
             { name: 'Images', extensions: ['jpg', 'png', 'jpeg', 'webp'] }
+        ]
+    });
+    if (result.canceled) return null;
+    return result.filePaths;
+});
+
+ipcMain.handle('open-multiple-audio', async () => {
+    const result = await dialog.showOpenDialog({
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+            { name: 'Audio', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg'] }
         ]
     });
     if (result.canceled) return null;
@@ -210,9 +228,7 @@ ipcMain.handle('save-font-config', async (event, font) => {
 });
 
 ipcMain.handle('scan-overlays', async () => {
-    // Try absolute path first to be safe, fallback to __dirname
-    const baseDir = '/home/trexx/D_Drive/projects/subtitle_composer';
-    const overlaysDir = path.join(baseDir, 'assets', 'overlays');
+    const overlaysDir = getAssetsPath('overlays');
     console.log('Scanning overlays in:', overlaysDir);
     
     if (!fs.existsSync(overlaysDir)) {
@@ -242,7 +258,7 @@ let fontCache = null;
 ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
     if (fontCache && !forceRefresh) return fontCache;
 
-    const assetsDir = path.join(__dirname, 'assets');
+    const assetsDir = getAssetsPath();
     if (!fs.existsSync(assetsDir)) return [];
     
     const files = fs.readdirSync(assetsDir);
@@ -290,7 +306,7 @@ ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
 
 
 ipcMain.handle('import-fonts', async () => {
-    const assetsDir = path.join(__dirname, 'assets');
+    const assetsDir = getAssetsPath();
     if (!fs.existsSync(assetsDir)) fs.mkdirSync(assetsDir, { recursive: true });
 
     const result = await dialog.showOpenDialog({
@@ -344,6 +360,14 @@ ipcMain.handle('save-video-assets', async (event, assets) => {
     saveConfig({ videoAssets: assets });
 });
 
+ipcMain.handle('save-audio-assets', async (event, assets) => {
+    saveConfig({ audioAssets: assets });
+});
+
+ipcMain.handle('save-audio-segments', async (event, segments) => {
+    saveConfig({ audioSegments: segments });
+});
+
 ipcMain.handle('save-video-segments', async (event, segments) => {
     saveConfig({ videoSegments: segments });
 });
@@ -362,6 +386,10 @@ ipcMain.handle('save-project-paths', async (event, paths) => {
 
 ipcMain.handle('save-canvas-color', async (event, color) => {
     saveConfig({ canvasColor: color });
+});
+
+ipcMain.handle('save-aspect-ratio', async (event, ratio) => {
+    saveConfig({ aspectRatio: ratio });
 });
 
 ipcMain.handle('select-output-directory', async () => {
@@ -446,6 +474,7 @@ ipcMain.handle('export-video', async (event, data) => {
         backgrounds = [], 
         videoSegments = [],
         overlays = [],
+        audioSegments = [],
         crf = '21',
         preset = 'fast',
         outputDirectory = null
@@ -499,9 +528,7 @@ ipcMain.handle('export-video', async (event, data) => {
 
         return new Promise((resolve) => {
             const filterPath = tempAssPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
-            const rawAssetsDir = app.isPackaged 
-                ? path.join(process.resourcesPath, 'app.asar.unpacked', 'assets')
-                : path.join(__dirname, 'assets');
+            const rawAssetsDir = getAssetsPath();
             const assetsDir = rawAssetsDir.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\''");
 
 
@@ -626,13 +653,43 @@ ipcMain.handle('export-video', async (event, data) => {
                 });
             }
 
+            // 2.5 Audio Segments (SFX)
+            let audioLabels = [];
+            if (audioInputIdx !== -1) {
+                audioLabels.push(`[${audioInputIdx}:a]`);
+            }
+
+            if (audioSegments && audioSegments.length > 0) {
+                audioSegments.forEach((seg, index) => {
+                    const inputIdx = currentInputIdx++;
+                    args.push('-i', seg.path);
+                    
+                    const delayMs = Math.round(seg.start * 1000);
+                    const vol = seg.volume || 1.0;
+                    filterStr += `[${inputIdx}:a]volume=${vol},adelay=${delayMs}|${delayMs}[aud${index}];`;
+                    audioLabels.push(`[aud${index}]`);
+                });
+            }
+
+            let finalAudioOutput = '';
+            if (audioLabels.length > 1) {
+                const mixInputs = audioLabels.length;
+                filterStr += `${audioLabels.join('')}amix=inputs=${mixInputs}:duration=longest[outa];`;
+                finalAudioOutput = '[outa]';
+            } else if (audioLabels.length === 1) {
+                filterStr += `${audioLabels[0]}anull[outa];`;
+                finalAudioOutput = '[outa]';
+            }
+
             // 3. Final Step: Subtitles
             filterStr += `${lastOutput}subtitles='${filterPath}':fontsdir='${assetsDir}':original_size=${targetW}x${targetH}[outv]`;
 
             args.push('-filter_complex', filterStr);
             args.push('-map', '[outv]');
             
-            if (audioInputIdx !== -1) {
+            if (finalAudioOutput) {
+                args.push('-map', finalAudioOutput);
+            } else if (audioInputIdx !== -1) {
                 args.push('-map', `${audioInputIdx}:a`);
             }
             

@@ -294,9 +294,12 @@ function getProjectDuration() {
     const lastOverlay = (window.OverlayManager && window.OverlayManager.overlays.length > 0) 
         ? Math.max(...window.OverlayManager.overlays.map(o => o.end)) 
         : 0;
+    const lastAudio = (window.AudioTimelineManager && window.AudioTimelineManager.segments.length > 0)
+        ? Math.max(...window.AudioTimelineManager.segments.map(s => s.end))
+        : 0;
     
     // Default to at least 10 seconds to keep the timeline usable
-    return Math.max(wsDur, vidDur, lastSub, lastBG, lastOverlay, 10);
+    return Math.max(wsDur, vidDur, lastSub, lastBG, lastOverlay, lastAudio, 10);
 }
 
 /**
@@ -415,15 +418,19 @@ const mediaPoolClearBtn = document.getElementById('media-pool-clear-btn');
 window.switchResourceSubtab = function(tab) {
     currentResourceSubtab = tab;
     document.querySelectorAll('.resource-subtab-panel').forEach(p => p.classList.remove('visible'));
-    document.querySelectorAll('.segmented-control .segment-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.segmented-control-premium .segment-btn').forEach(b => b.classList.remove('active'));
     
     if (tab === 'images') {
         document.getElementById('subtab-images').classList.add('visible');
         document.getElementById('res-tab-images').classList.add('active');
         document.getElementById('image-color-import').style.display = 'block';
-    } else {
+    } else if (tab === 'videos') {
         document.getElementById('subtab-videos').classList.add('visible');
         document.getElementById('res-tab-videos').classList.add('active');
+        document.getElementById('image-color-import').style.display = 'none';
+    } else if (tab === 'music') {
+        document.getElementById('subtab-music').classList.add('visible');
+        document.getElementById('res-tab-music').classList.add('active');
         document.getElementById('image-color-import').style.display = 'none';
     }
 };
@@ -439,25 +446,38 @@ mediaPoolImportBtn?.addEventListener('click', async () => {
             renderProjectAssets();
             ipcRenderer.invoke('save-project-assets', projectAssets);
         }
-    } else {
+    } else if (currentResourceSubtab === 'videos') {
         if (window.VideoAssetManager) {
             window.VideoAssetManager.importVideos();
+        }
+    } else if (currentResourceSubtab === 'music') {
+        if (window.AudioAssetManager) {
+            window.AudioAssetManager.importAudio();
         }
     }
 });
 
 mediaPoolClearBtn?.addEventListener('click', () => {
-    const type = currentResourceSubtab === 'images' ? 'image' : 'video';
+    let type = 'image';
+    if (currentResourceSubtab === 'videos') type = 'video';
+    if (currentResourceSubtab === 'music') type = 'audio';
+
     if (confirm(`Clear all ${type} assets from the library?`)) {
         if (currentResourceSubtab === 'images') {
             projectAssets = [];
             renderProjectAssets();
             ipcRenderer.invoke('save-project-assets', projectAssets);
-        } else {
+        } else if (currentResourceSubtab === 'videos') {
             if (window.VideoAssetManager) {
                 window.VideoAssetManager.videoAssets = [];
                 window.VideoAssetManager.renderLibrary();
                 window.VideoAssetManager.save();
+            }
+        } else if (currentResourceSubtab === 'music') {
+            if (window.AudioAssetManager) {
+                window.AudioAssetManager.audioAssets = [];
+                window.AudioAssetManager.renderLibrary();
+                window.AudioAssetManager.save();
             }
         }
     }
@@ -1019,11 +1039,17 @@ function initWavesurfer() {
         if (isVideo || videoSegments.length > 0) {
             syncMultiSegmentVideo(time);
         }
+        if (window.AudioTimelineManager) {
+            window.AudioTimelineManager.syncPlayback(time, wavesurfer.isPlaying());
+        }
     });
 
     wavesurfer.on('seeking', (time) => {
         if (isVideo || videoSegments.length > 0) {
             syncMultiSegmentVideo(time, true); // Force update on seek
+        }
+        if (window.AudioTimelineManager) {
+            window.AudioTimelineManager.syncPlayback(time, wavesurfer.isPlaying());
         }
         updateTime();
         syncTrackScroll();
@@ -1051,12 +1077,18 @@ function initWavesurfer() {
             syncMultiSegmentVideo(wavesurfer.getCurrentTime(), true);
             mainVideo.play();
         }
+        if (window.AudioTimelineManager) {
+            window.AudioTimelineManager.syncPlayback(wavesurfer.getCurrentTime(), true);
+        }
     });
     wavesurfer.on('pause', () => {
         playPauseBtn.textContent = '▶';
         if (isVideo) {
             mainVideo.pause();
             syncMultiSegmentVideo(wavesurfer.getCurrentTime(), true);
+        }
+        if (window.AudioTimelineManager) {
+            window.AudioTimelineManager.syncPlayback(wavesurfer.getCurrentTime(), false);
         }
     });
     wavesurfer.on('scroll', (start, end) => {
@@ -1146,6 +1178,12 @@ function renderTimelineRuler() {
     // Overlay Track Sync
     const overlayTrackContainer = document.getElementById('overlay-track-container');
     if (overlayTrackContainer) overlayTrackContainer.style.width = widthStr;
+
+    // Audio Track Sync
+    const audioTrackContainer = document.querySelector('.audio-track-timeline-container');
+    if (audioTrackContainer) {
+        audioTrackContainer.querySelectorAll('.audio-track').forEach(t => t.style.width = widthStr);
+    }
 
     // Calculate pxPerSec to determine interval
     const pxPerSec = width / duration;
@@ -2999,20 +3037,26 @@ loadAudioBtn.addEventListener('click', async () => {
 });
 
 assetAddPlayheadBtn.addEventListener('click', () => {
-    // Sync with VideoAssetManager just in case
+    // Sync with Asset Managers
     if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
         selectedVideoAssetPath = window.VideoAssetManager.selectedPath;
     }
+    const selectedAudioPath = window.AudioAssetManager ? window.AudioAssetManager.selectedPath : null;
 
     const playheadTime = wavesurfer.getCurrentTime();
-    if (selectedVideoAssetPath) {
+    
+    if (selectedAudioPath) {
+        if (window.AudioTimelineManager) {
+            window.AudioTimelineManager.addSegment(selectedAudioPath, playheadTime);
+        }
+    } else if (selectedVideoAssetPath) {
         if (typeof addVideoSegmentAtTime === 'function') {
             addVideoSegmentAtTime(selectedVideoAssetPath, playheadTime);
         }
     } else if (selectedAssetPath) {
         addSingleBackgroundAtTime(selectedAssetPath, playheadTime);
     } else {
-        alert('Please select an image or video from the Media Pool first.');
+        alert('Please select an image, video, or audio asset from the library first.');
     }
 });
 
@@ -3058,7 +3102,7 @@ assetFillBtn.addEventListener('click', () => {
 
 
 // Deselection Listener: Click outside blocks to clear
-[timelineContainer, subtitleTrack, backgroundTrack, document.getElementById('overlay-track')].forEach(container => {
+[timelineContainer, subtitleTrack, backgroundTrack, document.getElementById('overlay-track'), document.getElementById('audio-track')].forEach(container => {
     if (!container) return;
     container.addEventListener('mousedown', (e) => {
         // ONLY clear if we click the track background directly, or the gutter labels
@@ -3272,11 +3316,21 @@ zoomSlider.addEventListener('input', (e) => {
     renderVideoTrack();
     renderSubtitleTrack();
     if (window.OverlayManager) window.OverlayManager.renderTimeline();
+    if (window.AudioTimelineManager) window.AudioTimelineManager.renderTimeline();
     syncTrackScroll();
 });
 
+document.getElementById('audio-timeline-toggle')?.addEventListener('change', (e) => {
+    const track = document.getElementById('audio-track-container');
+    if (track) track.style.display = e.target.checked ? 'block' : 'none';
+});
+
 aspectRatioSelector.addEventListener('change', () => {
+    const value = aspectRatioSelector.value;
     updateCanvasSize();
+    if (window.ipcRenderer) {
+        window.ipcRenderer.invoke('save-aspect-ratio', value);
+    }
 });
 
 function updateCanvasSize() {
@@ -3372,20 +3426,25 @@ clearMarkersBtn.addEventListener('click', () => {
     }
 });
 
-function renderProjectAssets() {
-    if (!assetsList) {
-        console.error('assetsList (assets-list) element not found!');
-    }
-    console.log('Rendering project assets. Current count:', projectAssets.length);
-    assetsList.innerHTML = '';
-    
-    // Initialize Overlay Manager listener
+function initOverlayControls() {
+    console.log('[Renderer] initOverlayControls() called');
     const importOverlayBtn = document.getElementById('import-overlay-btn');
     if (importOverlayBtn) {
+        console.log('[Renderer] Wiring up import-overlay-btn');
         importOverlayBtn.onclick = async () => {
-            await window.OverlayManager.importToLibrary();
-            const libBtn = document.querySelector('.ov-subtab-btn[data-ov-tab="ov-lib-panel"]');
-            if (libBtn) libBtn.click();
+            console.log('[Renderer] import-overlay-btn clicked');
+            try {
+                if (window.OverlayManager) {
+                    await window.OverlayManager.importToLibrary();
+                    console.log('[Renderer] OverlayManager.importToLibrary() completed');
+                    const libBtn = document.querySelector('.ov-subtab-btn[data-ov-tab="ov-lib-panel"]');
+                    if (libBtn) libBtn.click();
+                } else {
+                    console.error('[Renderer] window.OverlayManager not found!');
+                }
+            } catch (err) {
+                console.error('[Renderer] Error during overlay import:', err);
+            }
         };
     }
 
@@ -3432,13 +3491,19 @@ function renderProjectAssets() {
         };
 
         window.OverlayManager.onDeselect = () => {
-            // Selected subtitle IDs should NOT be cleared here, 
-            // as we often deselect overlays specifically to select a subtitle.
-            // Global clearing is handled by deselectAll() in renderer.js.
             renderSubtitleList();
             renderSubtitleTrack();
         };
     }
+}
+
+function renderProjectAssets() {
+    if (!assetsList) {
+        console.error('assetsList (assets-list) element not found!');
+    }
+    console.log('Rendering project assets. Current count:', projectAssets.length);
+    assetsList.innerHTML = '';
+    
     
     projectAssets.forEach(path => {
         const div = document.createElement('div');
@@ -3450,7 +3515,8 @@ function renderProjectAssets() {
             div.style.backgroundColor = hex;
             fileName = `Solid Color (${hex})`;
         } else {
-            div.style.backgroundImage = `url('file://${path.replace(/\\/g, '/')}')`;
+            const encodedPath = path.replace(/\\/g, '/').split('/').map(segment => encodeURIComponent(segment)).join('/');
+            div.style.backgroundImage = `url('file://${encodedPath}')`;
             fileName = path.split(/[\\\/]/).pop();
         }
         
@@ -3725,8 +3791,9 @@ window.addEventListener('keydown', (e) => {
     if ((e.key === 'Backspace' || e.key === 'Delete') && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
         
         const hasOverlaySelected = window.OverlayManager && window.OverlayManager.selectedId;
+        const hasAudioSelected = window.AudioTimelineManager && window.AudioTimelineManager.selectedId;
         
-        if (selectedSubtitleIds.length > 0 || selectedBackgroundId || hasOverlaySelected) {
+        if (selectedSubtitleIds.length > 0 || selectedBackgroundId || hasOverlaySelected || hasAudioSelected) {
             e.preventDefault();
             pushToHistory(); // Save before deletion
             
@@ -3759,6 +3826,11 @@ window.addEventListener('keydown', (e) => {
             // 3. Handle Overlays
             if (hasOverlaySelected) {
                 window.OverlayManager.removeOverlay(window.OverlayManager.selectedId);
+            }
+
+            // 4. Handle Audio
+            if (hasAudioSelected) {
+                window.AudioTimelineManager.removeSegment(window.AudioTimelineManager.selectedId);
             }
             
             updatePreview(wavesurfer.getCurrentTime());
@@ -4160,17 +4232,13 @@ function generateAssContent(options = {}) {
     return assContent;
 }
 
-exportAssBtn.addEventListener('click', async () => {
-    const assContent = generateAssContent();
-    const resultPath = await ipcRenderer.invoke('save-ass', assContent);
-    if (resultPath) {
-        const parts = resultPath.split('/');
-        const filename = parts.pop();
-        alert(`ASS exported successfully to ${filename}`);
-    }
-});
+if (window.AudioTimelineManager) {
+    window.AudioTimelineManager.onUpdate = (segments) => {
+        ipcRenderer.invoke('save-audio-segments', segments);
+    };
+}
 
-exportVideoBtn.addEventListener('click', async () => {
+exportVideoBtn?.addEventListener('click', async () => {
     const assContent = generateAssContent();
     const ratioVal = aspectRatioSelector.value;
     let targetW = 1920, targetH = 1080;
@@ -4209,6 +4277,7 @@ exportVideoBtn.addEventListener('click', async () => {
             backgrounds: backgrounds,
             videoSegments: videoSegments,
             overlays: window.OverlayManager ? window.OverlayManager.overlays : [],
+            audioSegments: window.AudioTimelineManager ? window.AudioTimelineManager.segments : [],
             crf,
             preset,
             outputDirectory: currentOutputDirectory
@@ -4216,15 +4285,12 @@ exportVideoBtn.addEventListener('click', async () => {
         
         if (result.success) {
             lastRenderedVideoPath = result.path;
-            renderStatus.textContent = 'Export Complete!';
+            renderStatus.textContent = 'Project Saved!';
             
-            const detailText = document.getElementById('render-detail');
-            if (detailText) detailText.style.display = 'none';
-
             renderProgressBar.style.width = '100%';
             renderPercentage.textContent = '100%';
-            renderDetail.innerHTML = `<strong>Project Saved!</strong><br><br>Location:<br>${result.path}`;
-            renderDetail.style.color = '#4ade80'; // Sweet green for success
+            renderDetail.innerHTML = `Encoding complete. Check details below.`;
+            renderDetail.style.color = '#888';
             
             // Show stats
             const statsPanel = document.getElementById('post-render-stats');
@@ -4234,6 +4300,9 @@ exportVideoBtn.addEventListener('click', async () => {
                 document.getElementById('stat-crf').textContent = result.crf || 'N/A';
                 document.getElementById('stat-preset').textContent = result.preset || 'N/A';
                 
+                const statLoc = document.getElementById('stat-location');
+                if (statLoc) statLoc.textContent = result.path;
+
                 document.getElementById('live-render-panel').classList.add('hidden');
                 statsPanel.classList.remove('hidden');
             }
@@ -5194,6 +5263,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             markers = config.markers;
             // Markers will be rendered when wavesurfer is ready
         }
+        if (config.aspectRatio) {
+            aspectRatioSelector.value = config.aspectRatio;
+            updateCanvasSize();
+        }
         if (config.markersVisible === false) {
             markerLayer.classList.add('hidden');
             toggleMarkersBtn.textContent = 'Show Markers';
@@ -5202,8 +5275,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (config.projectAssets) {
             projectAssets = config.projectAssets;
-            renderProjectAssets();
         }
+        
+        // Unconditional initialization of UI controls
+        initOverlayControls();
+        renderProjectAssets();
         if (config.videoSegments) {
             videoSegments = config.videoSegments;
             if (videoSegments.length > 0) isVideo = true;
@@ -5212,6 +5288,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (config.backgrounds) {
             backgrounds = config.backgrounds;
             // Backgrounds will be rendered when wavesurfer is ready (since it needs duration)
+        }
+        if (config.audioAssets && window.AudioAssetManager) {
+            window.AudioAssetManager.load(config.audioAssets);
+        }
+        if (config.audioSegments && window.AudioTimelineManager) {
+            window.AudioTimelineManager.load(config.audioSegments);
         }
         if (config.projectPaths) {
             // Paths already handled above for media loading
@@ -5270,7 +5352,8 @@ async function initFonts(forceReload = false) {
 
         let styleStr = '';
         cachedFonts.forEach(f => {
-            styleStr += `@font-face { font-family: "${f.name}"; src: url("file://${f.path.replace(/\\/g, '/')}"); }\n`;
+            const encodedPath = f.path.replace(/\\/g, '/').split('/').map(segment => encodeURIComponent(segment)).join('/');
+            styleStr += `@font-face { font-family: "${f.name}"; src: url("file://${encodedPath}"); }\n`;
         });
 
         const oldStyle = document.getElementById('dynamic-fonts-style');
@@ -5735,6 +5818,44 @@ importFontBtn.addEventListener('click', async () => {
 });
 // --- Render Settings: Preset Chips Logic ---
 document.addEventListener('DOMContentLoaded', () => {
+    // Audio Properties Initialization
+    const audioVolSlider = document.getElementById('audio-volume-slider');
+    const audioVolInput = document.getElementById('audio-volume-input');
+    const audioStartInput = document.getElementById('audio-prop-start');
+    const audioEndInput = document.getElementById('audio-prop-end');
+    const audioRemoveBtn = document.getElementById('audio-remove-btn');
+
+    const updateAudioVolume = (val) => {
+        if (!window.AudioTimelineManager?.selectedId) return;
+        const volume = parseFloat(val);
+        window.AudioTimelineManager.updateSegmentVolume(window.AudioTimelineManager.selectedId, volume);
+        
+        // Sync UI
+        if (audioVolSlider) audioVolSlider.value = volume;
+        if (audioVolInput) audioVolInput.value = Math.round(volume * 100);
+        const text = document.getElementById('audio-vol-text');
+        if (text) text.textContent = Math.round(volume * 100) + '%';
+    };
+
+    audioVolSlider?.addEventListener('input', (e) => updateAudioVolume(e.target.value));
+    audioVolInput?.addEventListener('input', (e) => updateAudioVolume(parseFloat(e.target.value) / 100));
+
+    const updateAudioTiming = () => {
+        if (!window.AudioTimelineManager?.selectedId) return;
+        const start = parseFloat(audioStartInput.value);
+        const end = parseFloat(audioEndInput.value);
+        window.AudioTimelineManager.updateSegmentTiming(window.AudioTimelineManager.selectedId, start, end);
+    };
+
+    audioStartInput?.addEventListener('change', updateAudioTiming);
+    audioEndInput?.addEventListener('change', updateAudioTiming);
+
+    audioRemoveBtn?.addEventListener('click', () => {
+        if (window.AudioTimelineManager?.selectedId) {
+            window.AudioTimelineManager.removeSegment(window.AudioTimelineManager.selectedId);
+        }
+    });
+
     const chipsContainer = document.getElementById('export-preset-chips');
     if (chipsContainer) {
         chipsContainer.addEventListener('click', (e) => {
