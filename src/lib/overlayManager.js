@@ -120,6 +120,15 @@ class OverlayManager {
         this._save();
     }
 
+    hasCollision(id, track, start, end) {
+        return this.overlays.some(ov => {
+            if (ov.id === id) return false;
+            if ((ov.track || 0) !== track) return false;
+            // Overlap check
+            return start < ov.end && end > ov.start;
+        });
+    }
+
     removeOverlay(id) {
         this.overlays = this.overlays.filter(ov => ov.id !== id);
         if (this.selectedId === id) {
@@ -503,10 +512,15 @@ class OverlayManager {
                 const overlayTabBtn = document.querySelector('button[data-tab="overlay-tab"]');
                 if (overlayTabBtn) overlayTabBtn.click();
 
-                // Sync playhead like subtitles
+                // Sync playhead to click position
                 if (window.wavesurfer) {
-                    window.wavesurfer.setTime(ov.start);
-                    if (window.mainVideo) window.mainVideo.currentTime = ov.start;
+                    const rect = track.getBoundingClientRect();
+                    const x = e.clientX - rect.left;
+                    const duration = window.wavesurfer.getDuration();
+                    const time = (x / rect.width) * duration;
+                    const safeTime = Math.max(0, Math.min(duration, time));
+                    window.wavesurfer.setTime(safeTime);
+                    if (window.mainVideo) window.mainVideo.currentTime = safeTime;
                 }
 
                 startX = e.clientX;
@@ -548,20 +562,39 @@ class OverlayManager {
                         newEnd = duration;
                     }
 
+                    // Vertical Track Dragging (Initial Target)
+                    const trackDelta = Math.round(deltaY / rowHeight);
+                    let targetTrack = Math.max(0, startTrack + trackDelta);
+
+                    // 💎 Collision Avoidance (Track Jumping)
+                    if (this.hasCollision(ov.id, targetTrack, newStart, newEnd)) {
+                        // Find first available track
+                        let found = false;
+                        for (let t = 0; t < 50; t++) { // check up to 50 tracks
+                            if (!this.hasCollision(ov.id, t, newStart, newEnd)) {
+                                targetTrack = t;
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+
                     ov.start = newStart;
                     ov.end = newEnd;
-
-                    // Vertical Track Dragging
-                    const trackDelta = Math.round(deltaY / rowHeight);
-                    let newTrack = startTrack + trackDelta;
-                    ov.track = Math.max(0, newTrack);
+                    ov.track = targetTrack;
                 } else if (isResizing) {
                     if (handleType === 'left') {
                         let newStart = Math.min(startStart + deltaT, ov.end - 0.1);
-                        ov.start = Math.max(0, newStart);
+                        newStart = Math.max(0, newStart);
+                        if (!this.hasCollision(ov.id, ov.track, newStart, ov.end)) {
+                            ov.start = newStart;
+                        }
                     } else {
                         let newEnd = Math.max(startEnd + deltaT, ov.start + 0.1);
-                        ov.end = Math.min(duration, newEnd);
+                        newEnd = Math.min(duration, newEnd);
+                        if (!this.hasCollision(ov.id, ov.track, ov.start, newEnd)) {
+                            ov.end = newEnd;
+                        }
                     }
                 }
 

@@ -503,50 +503,59 @@ ipcMain.handle('export-video', async (event, data) => {
         outputDirectory = null
     } = data;
     
-    console.log('--- EXPORT START: ANTIGRAVITY_HACK ---', { videoPath, audioPath, overlayCount: overlays.length, outputDirectory });
-    
-    // 1. Validate all input files exist
-    const filesToCheck = [];
-    if (videoPath) filesToCheck.push({ path: videoPath, label: 'Base Video' });
-    if (audioPath) filesToCheck.push({ path: audioPath, label: 'Audio' });
-    
-    backgrounds.forEach((bg, i) => {
-        if (bg.path && !bg.path.startsWith('color:')) filesToCheck.push({ path: bg.path, label: `Background Image (${i})` });
-    });
-    
-    videoSegments.forEach((seg, i) => {
-        if (seg.path) filesToCheck.push({ path: seg.path, label: `Video Segment (${i})` });
-    });
-    
-    overlays.forEach((ov, i) => {
-        if (ov.path) filesToCheck.push({ path: ov.path, label: `Overlay Asset (${i})` });
-    });
+    const exportStartTime = Date.now();
+    const timings = {
+        validation: 0,
+        prep: 0,
+        render: 0
+    };
 
-    for (const file of filesToCheck) {
-        if (!fs.existsSync(file.path)) {
-            return { success: false, error: `Missing File: ${file.label} not found at "${file.path}". Please check if you have moved or deleted it.` };
-        }
-    }
-    let outputDir = outputDirectory;
-    if (!outputDir || !fs.existsSync(outputDir)) {
-        outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
-    }
-    
-    // Normalize color
-    const normalizedColor = canvasColor.replace('#', '0x');
-    
-    // Ensure output directory exists
-    if (!fs.existsSync(outputDir)) {
-        fs.mkdirSync(outputDir, { recursive: true });
-    }
-
-    // Generate time-based filename
-    const now = new Date();
-    const timestamp = now.toISOString().replace(/T/, '_').replace(/:/g, '-').split('.')[0];
-    const outputVideoPath = path.join(outputDir, `render_${timestamp}.mp4`);
-    const tempAssPath = path.join(app.getPath('userData'), 'temp_export.ass');
-    
     try {
+        // 1. Validate all input files exist
+        const validationStart = Date.now();
+        const filesToCheck = [];
+        if (videoPath) filesToCheck.push({ path: videoPath, label: 'Base Video' });
+        if (audioPath) filesToCheck.push({ path: audioPath, label: 'Audio' });
+        
+        backgrounds.forEach((bg, i) => {
+            if (bg.path && !bg.path.startsWith('color:')) filesToCheck.push({ path: bg.path, label: `Background Image (${i})` });
+        });
+        
+        videoSegments.forEach((seg, i) => {
+            if (seg.path) filesToCheck.push({ path: seg.path, label: `Video Segment (${i})` });
+        });
+        
+        overlays.forEach((ov, i) => {
+            if (ov.path) filesToCheck.push({ path: ov.path, label: `Overlay Asset (${i})` });
+        });
+
+        for (const file of filesToCheck) {
+            if (!fs.existsSync(file.path)) {
+                return { success: false, error: `Missing File: ${file.label} not found at "${file.path}". Please check if you have moved or deleted it.` };
+            }
+        }
+        timings.validation = Date.now() - validationStart;
+
+        const prepStart = Date.now();
+        let outputDir = outputDirectory;
+        if (!outputDir || !fs.existsSync(outputDir)) {
+            outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
+        }
+        
+        // Normalize color
+        const normalizedColor = canvasColor.replace('#', '0x');
+        
+        // Ensure output directory exists
+        if (!fs.existsSync(outputDir)) {
+            fs.mkdirSync(outputDir, { recursive: true });
+        }
+
+        // Generate time-based filename
+        const now = new Date();
+        const timestamp = now.toISOString().replace(/T/, '_').replace(/:/g, '-').split('.')[0];
+        const outputVideoPath = path.join(outputDir, `render_${timestamp}.mp4`);
+        const tempAssPath = path.join(app.getPath('userData'), 'temp_export.ass');
+        
         fs.writeFileSync(tempAssPath, assContent);
 
         return new Promise((resolve) => {
@@ -598,15 +607,21 @@ ipcMain.handle('export-video', async (event, data) => {
                     if (bg.path.startsWith('color:')) {
                         const hex = bg.path.split(':')[1].replace('#', '0x');
                         const aColorHex = hex.padEnd(8, 'F').substring(0, 8);
-                        args.push('-f', 'lavfi', '-i', `color=c=${aColorHex}:s=${targetW}x${targetH}:r=30`);
+                        // Still use color generator as it's very efficient, but limit its duration
+                        args.push('-f', 'lavfi', '-t', (bg.end - bg.start).toFixed(3), '-i', `color=c=${aColorHex}:s=${targetW}x${targetH}:r=30`);
                         filterStr += `[${inputIndex}:v]format=yuva420p[vbgsrc${index}];`;
                     } else {
-                        args.push('-loop', '1', '-i', bg.path);
-                        // Standard Transform Chain: Scale to cover base -> Scale custom -> Rotate
-                        // We use quotes around expressions and ensure integer dimensions with round()
-                        filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
-                                     `scale='round(iw*${vScale})':-1,` +
-                                     `rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'[vbgsrc${index}];`;
+                        // CRITICAL PERFORMANCE OPTIMIZATION: 
+                        // Instead of -loop 1 (which processes every frame), we read the image ONCE (-i),
+                        // apply expensive filters (scale, rotate) exactly ONCE, and then loop the RESULT.
+                        args.push('-i', bg.path);
+                        const rotateFilter = vRot !== 0 ? `,rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'` : '';
+                        
+                        // Ultra-High-Parity Scaling: Use single-pass min() logic to achieve 'background-size: contain'
+                        // using the source resolution (iw, ih) rather than pre-scaling to target.
+                        // This ensures the FULL image is visible by default (no auto-crop).
+                        filterStr += `[${inputIndex}:v]format=yuva420p,scale='iw*min(${targetW}.0/iw,${targetH}.0/ih)*${vScale}':-1${rotateFilter},` +
+                                     `loop=loop=-1:size=1:start=0,trim=duration=${(bg.end - bg.start).toFixed(3)},setpts=PTS-STARTPTS[vbgsrc${index}];`;
                     }
 
                     filterStr += `${lastOutput}[vbgsrc${index}]overlay=x='(${targetW}*${vX}/100)-(w/2)':y='(${targetH}*${vY}/100)-(h/2)':enable='between(t,${bg.start},${bg.end})'${outputName};`;
@@ -628,9 +643,9 @@ ipcMain.handle('export-video', async (event, data) => {
                     
                     args.push('-i', seg.path);
                     
-                    filterStr += `[${inputIndex}:v]format=yuva420p,scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},` +
-                                 `scale='round(iw*${vScale})':-1,` +
-                                 `rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)',` +
+                    const rotateFilter = vRot !== 0 ? `,rotate='(${vRot})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'` : '';
+                    // Apply the same high-parity 'contain' scaling logic to video segments
+                    filterStr += `[${inputIndex}:v]format=yuva420p,scale='iw*min(${targetW}.0/iw,${targetH}.0/ih)*${vScale}':-1${rotateFilter},` +
                                  `setpts=PTS-STARTPTS+${seg.start}/TB[vsegsrc${index}];`;
                     
                     filterStr += `${lastOutput}[vsegsrc${index}]overlay=x='(${targetW}*${vX}/100)-(w/2)':y='(${targetH}*${vY}/100)-(h/2)':enable='between(t,${seg.start},${seg.end})'${outputName};`;
@@ -663,11 +678,24 @@ ipcMain.handle('export-video', async (event, data) => {
 
                     // 1. Format, Rotate, and Scale Filter Chain
                     // We must convert rotation degrees to radians for FFmpeg
-                    const rotRadExpr = `(${rotationExpr})*PI/180`;
-                    
                     // Adopt the proven pattern from the reference project
                     // format=yuva420p (alpha support) -> rotate -> scale
-                    filterStr += `[${inputIndex}:v]format=yuva420p,rotate='${rotRadExpr}':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)',scale='(${scaleExpr})/100*iw':-1:eval=frame${ovScaled};`;
+                    let rotAndScale = `scale='(${scaleExpr})/100*iw':-1:eval=frame`;
+                    
+                    const hasRotationAnims = ov.keyframes && ov.keyframes.some(kf => kf.rotation !== undefined && kf.rotation !== null);
+                    if ((ov.rotation && ov.rotation !== 0) || hasRotationAnims) {
+                        const rotRadExpr = `(${rotationExpr})*PI/180`;
+                        rotAndScale = `rotate='${rotRadExpr}':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)',${rotAndScale}`;
+                    }
+                    
+                    // Optimization: If NOT animated for scale or rotation, loop the processed frame.
+                    // This avoids per-frame scale/rotate work. Position (x/y) anims are still handled by overlay filter.
+                    const hasScaleAnims = ov.keyframes && ov.keyframes.some(kf => kf.scale !== undefined && kf.scale !== null);
+                    if (!hasRotationAnims && !hasScaleAnims && !ov.path.toLowerCase().endsWith('.gif')) {
+                        rotAndScale += `,loop=loop=-1:size=1:start=0,trim=duration=${(ov.end - ov.start).toFixed(3)},setpts=PTS-STARTPTS`;
+                    }
+                    
+                    filterStr += `[${inputIndex}:v]format=yuva420p,${rotAndScale}${ovScaled};`;
                     
                     // 2. Overlay with dynamic X/Y and enable duration
                     filterStr += `${lastOutput}${ovScaled}overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${ov.start},${ov.end})'${ovName};`;
@@ -723,9 +751,9 @@ ipcMain.handle('export-video', async (event, data) => {
             args.push('-c:v', 'libx264', '-crf', crf, '-preset', preset, '-c:a', 'aac', '-b:a', '192k', outputVideoPath);
 
             console.log('FFmpeg Args:', args.join(' '));
-            console.log('Filter Graph:', filterStr);
+            timings.prep = Date.now() - prepStart;
 
-            const startTime = Date.now();
+            const renderStart = Date.now();
             const ffmpeg = spawn('ffmpeg', args);
             let fullStderr = '';
 
@@ -747,7 +775,8 @@ ipcMain.handle('export-video', async (event, data) => {
                 if (fs.existsSync(tempAssPath)) fs.unlinkSync(tempAssPath);
                 if (code === 0) {
                     const endTime = Date.now();
-                    const processingTime = (endTime - startTime) / 1000;
+                    timings.render = endTime - renderStart;
+                    const processingTime = (endTime - exportStartTime) / 1000;
                     let fileSize = 0;
                     try {
                         const stats = fs.statSync(outputVideoPath);
@@ -761,7 +790,8 @@ ipcMain.handle('export-video', async (event, data) => {
                         processingTime, 
                         fileSize,
                         crf,
-                        preset
+                        preset,
+                        timings
                     });
                 } else {
                     console.error('FFmpeg Stderr:', fullStderr);

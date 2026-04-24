@@ -1156,6 +1156,28 @@ input[type=number]::-webkit-outer-spin-button {
     border-radius: 4px;
 }
 
+.quick-rot-row {
+    margin-bottom: 10px;
+}
+
+.q-rot-btn, .q-scale-btn {
+    font-size: 10px !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border-radius: 4px !important;
+    width: auto !important;
+    padding: 2px 8px !important;
+    height: 20px !important;
+    color: #aaa !important;
+    transition: all 0.2s !important;
+}
+
+.q-rot-btn:hover, .q-scale-btn:hover {
+    background: rgba(74, 222, 128, 0.1) !important;
+    border-color: #4ade80 !important;
+    color: #4ade80 !important;
+}
+
 .progress-stats {
     display: flex;
     justify-content: space-between;

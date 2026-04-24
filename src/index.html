@@ -66,6 +66,10 @@
                                     <input type="number" id="sub-scale-input" value="100" min="10" max="500" title="Visual Scale (%)">
                                     <button id="reset-scale-btn" class="btn small" title="Reset Scale to 100%">↺</button>
                                 </div>
+                                <div class="quick-scale-row" style="display: flex; gap: 4px; margin-top: 6px;">
+                                    <button class="mini-tool-btn q-scale-btn" data-type="width" title="Fit to Width">↔ Width</button>
+                                    <button class="mini-tool-btn q-scale-btn" data-type="height" title="Fit to Height">↕ Height</button>
+                                </div>
                             </div>
                             <div class="control-group rotation-group">
                                 <label>Rotation: </label>
@@ -73,6 +77,15 @@
                                     <input type="range" id="sub-rotation-slider" min="-180" max="180" value="0" class="size-slider">
                                     <input type="number" id="sub-rotation" value="0" min="-180" max="180" title="Rotation (Degrees)">
                                     <button id="reset-rotation-btn" class="btn small" title="Reset to 0°">↺</button>
+                                </div>
+                                <div class="quick-rot-row" style="display: flex; gap: 4px; margin-top: 6px;">
+                                    <button class="mini-tool-btn q-rot-btn" data-offset="-15" title="Rotate -15°">-15°</button>
+                                    <button class="mini-tool-btn q-rot-btn" data-offset="+15" title="Rotate +15°">+15°</button>
+                                    <div style="border-right: 1px solid rgba(255,255,255,0.1); margin: 2px 4px;"></div>
+                                    <button class="mini-tool-btn q-rot-btn" data-val="0">0°</button>
+                                    <button class="mini-tool-btn q-rot-btn" data-val="90">90°</button>
+                                    <button class="mini-tool-btn q-rot-btn" data-val="180">180°</button>
+                                    <button class="mini-tool-btn q-rot-btn" data-val="-90">-90°</button>
                                 </div>
                             </div>
                             <div class="control-group">
@@ -491,6 +504,9 @@
                                     <button id="asset-add-playhead-btn" class="btn-premium indigo full-width">
                                         <span>➕</span> Add to Playhead
                                     </button>
+                                    <button id="asset-replace-segment-btn" class="btn-premium luxury full-width" title="Replace selected timeline segment with selected library asset">
+                                        <span>🔄</span> Replace Segment
+                                    </button>
                                     <button id="asset-fill-timeline-btn" class="btn-premium outline full-width" title="Fill entire project timeline with selected asset">
                                         <span>↔️</span> Fill Entire Project
                                     </button>
@@ -732,6 +748,7 @@
             <!-- File Controls moved to Sidebar Tab -->
             <div class="playback-controls">
                 <button id="play-pause-btn" class="btn circle">▶</button>
+                <button id="timeline-split-btn" class="btn circle" title="Split Segment (C)" style="margin-right: 15px; font-size: 12px; background: rgba(255,255,255,0.05);">✂️</button>
                 <span id="current-time">00:00.00</span> / <span id="total-duration">00:00.00</span>
             </div>
             <div class="settings-controls">
@@ -870,6 +887,8 @@
                             <b id="stat-location" style="color: #aaa; font-size: 9px; word-break: break-all; font-weight: normal; line-height: 1.4;">-</b>
                         </div>
                     </div>
+                    <!-- Performance Breakdown injected here -->
+                    <div id="perf-breakdown"></div>
                 </div>
 
                 <!-- Row 2, Col 1: Actions & Success Message -->

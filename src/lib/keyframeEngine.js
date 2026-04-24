@@ -73,8 +73,10 @@ class KeyframeEngine {
     }
 }
 
+if (typeof window !== 'undefined') {
+    window.KeyframeEngine = KeyframeEngine;
+}
+
 if (typeof module !== 'undefined') {
     module.exports = KeyframeEngine;
-} else {
-    window.KeyframeEngine = KeyframeEngine;
 }

@@ -299,6 +299,7 @@ mainVideo?.addEventListener('loadedmetadata', () => {
 
 const exportVideoBtn = document.getElementById('export-video-btn');
 const playPauseBtn = document.getElementById('play-pause-btn');
+const timelineSplitBtn = document.getElementById('timeline-split-btn');
 const currentTimeEl = document.getElementById('current-time');
 const totalDurationEl = document.getElementById('total-duration');
 const zoomSlider = document.getElementById('zoom-slider');
@@ -421,6 +422,7 @@ const bgPosControls = document.getElementById('bg-pos-controls');
 const assetsList = document.getElementById('assets-list');
 const assetDurInput = document.getElementById('asset-default-dur');
 const assetFillBtn = document.getElementById('asset-fill-timeline-btn');
+const assetReplaceSegmentBtn = document.getElementById('asset-replace-segment-btn');
 const assetAddPlayheadBtn = document.getElementById('asset-add-playhead-btn');
 const assetStatusEl = document.getElementById('asset-selection-status');
 const importOverwriteToggle = document.getElementById('import-overwrite-styles');
@@ -1646,7 +1648,7 @@ function updatePreview(time, skipVideoSync = false) {
                 if (canvasBg) {
                     canvasBg.style.backgroundColor = 'transparent';
                     canvasBg.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
-                    canvasBg.style.backgroundSize = 'contain'; // Changed to contain for better transform control
+                    canvasBg.style.backgroundSize = 'contain'; 
                     canvasBg.style.backgroundRepeat = 'no-repeat';
                     canvasBg.style.backgroundPosition = 'center';
 
@@ -1676,7 +1678,11 @@ function updatePreview(time, skipVideoSync = false) {
             bgPosControls.classList.remove('hidden');
         } else {
             videoContainer.style.backgroundImage = 'none';
-            if (canvasBg) canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
+            if (canvasBg) {
+                canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
+                canvasBg.style.backgroundImage = 'none';
+                canvasBg.style.transform = 'none';
+            }
             bgPosControls.classList.add('hidden');
         }
 
@@ -1843,6 +1849,18 @@ function updatePreview(time, skipVideoSync = false) {
     }
 }
 
+function seekTimelineToEvent(e, trackElement) {
+    const rect = trackElement.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const duration = wavesurfer.getDuration();
+    const time = (x / rect.width) * duration;
+    const safeTime = Math.max(0, Math.min(duration, time));
+    
+    wavesurfer.setTime(safeTime);
+    if (isVideo && mainVideo) mainVideo.currentTime = safeTime;
+    return safeTime;
+}
+
 function renderBackgroundTrack() {
     console.log('Rendering background track. Data count:', backgrounds.length);
     backgroundTrack.innerHTML = '';
@@ -1909,6 +1927,7 @@ function renderBackgroundTrack() {
                 handleType = e.target.classList.contains('handle-left') ? 'left' : 'right';
             } else {
                 isDraggingBlock = true;
+                seekTimelineToEvent(e, backgroundTrack);
             }
             startX = e.clientX;
             startLeft = (bg.start / duration) * backgroundTrack.offsetWidth;
@@ -2040,6 +2059,7 @@ function renderVideoTrack() {
         e.stopPropagation();
         deselectAll();
         isVideoSelected = true;
+        seekTimelineToEvent(e, videoTrack);
         renderVideoTrack();
         renderSubtitleTrack();
         if (window.OverlayManager) window.OverlayManager.renderTimeline();
@@ -2205,8 +2225,7 @@ function renderSubtitleTrack() {
                     if (!selectedSubtitleIds.includes(subId)) {
                         selectedSubtitleIds = [subId];
                     }
-                    wavesurfer.setTime(sub.start);
-                    if (isVideo) mainVideo.currentTime = sub.start;
+                    seekTimelineToEvent(e, subtitleTrack);
                 }
                 onSelectionChanged();
             } else {
@@ -2760,7 +2779,7 @@ const waveformContainer = document.getElementById('waveform-container');
     });
 });
 
-function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
+async function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
     const duration = wavesurfer.getDuration();
     const desiredDuration = customDur || parseFloat(assetDurInput.value) || 3.0;
     
@@ -2774,11 +2793,18 @@ function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
     
     if (safeStartTime >= duration) return;
 
+    // Capture Dimensions
+    const img = new Image();
+    img.src = `file://${path}`;
+    await new Promise(r => { img.onload = r; img.onerror = r; });
+
     backgrounds.push({
         id: Date.now() + Math.random(),
         start: safeStartTime,
         end: Math.min(duration, safeStartTime + desiredDuration),
         path: path,
+        width: img.naturalWidth || 1920,
+        height: img.naturalHeight || 1080,
         x: 50,
         y: 50,
         scale: 1.0,
@@ -2791,12 +2817,12 @@ function addSingleBackgroundAtTime(path, targetTime, customDur = null) {
     ipcRenderer.invoke('save-backgrounds', backgrounds);
 }
 
-function addMultipleBackgroundsAtTime(paths, startTime) {
+async function addMultipleBackgroundsAtTime(paths, startTime) {
     const duration = wavesurfer.getDuration();
     const desiredDuration = 3;
     let nextStartTime = startTime;
 
-    paths.forEach(path => {
+    for (const path of paths) {
         backgrounds.sort((a,b) => a.start - b.start);
         let safeStartTime = nextStartTime;
         for (const bg of backgrounds) {
@@ -2806,11 +2832,18 @@ function addMultipleBackgroundsAtTime(paths, startTime) {
         }
         
         if (safeStartTime < duration) {
+            // Capture Dimensions
+            const img = new Image();
+            img.src = `file://${path}`;
+            await new Promise(r => { img.onload = r; img.onerror = r; });
+
             backgrounds.push({
                 id: Date.now() + Math.random(),
                 start: safeStartTime,
                 end: Math.min(duration, safeStartTime + desiredDuration),
                 path: path,
+                width: img.naturalWidth || 1920,
+                height: img.naturalHeight || 1080,
                 x: 50,
                 y: 50,
                 scale: 1.0,
@@ -2818,7 +2851,7 @@ function addMultipleBackgroundsAtTime(paths, startTime) {
             });
             nextStartTime = safeStartTime + desiredDuration;
         }
-    });
+    }
 
     backgrounds.sort((a,b) => a.start - b.start);
     renderBackgroundTrack();
@@ -3148,6 +3181,189 @@ assetFillBtn.addEventListener('click', () => {
         updatePreview(wavesurfer.getCurrentTime());
     }
 });
+
+assetReplaceSegmentBtn.addEventListener('click', replaceCurrentSegment);
+
+async function replaceCurrentSegment() {
+    if (!selectedBackgroundId) {
+        showToast('Please select a timeline segment (Background Image or Video) to replace.');
+        return;
+    }
+
+    // 1. Identify target segment
+    let target = backgrounds.find(bg => bg.id === selectedBackgroundId);
+    let isVideoSegment = false;
+    if (!target) {
+        target = videoSegments.find(vs => vs.id === selectedBackgroundId);
+        isVideoSegment = true;
+    }
+
+    if (!target) {
+        showToast('Could not find selected segment data.');
+        return;
+    }
+
+    // 2. Identify source asset
+    // Rule: If target is video segment, prioritize VideoAssetManager selection.
+    // If target is background (image/color), prioritize selectedAssetPath.
+    let sourcePath = null;
+    if (isVideoSegment) {
+        sourcePath = (window.VideoAssetManager && window.VideoAssetManager.selectedPath) || selectedVideoAssetPath;
+    } else {
+        sourcePath = selectedAssetPath;
+    }
+    
+    if (!sourcePath) {
+        const type = isVideoSegment ? 'video' : 'image/color';
+        showToast(`Please select a ${type} from the library to replace with.`);
+        return;
+    }
+
+    pushToHistory();
+
+    // 3. Update Path
+    target.path = sourcePath;
+
+    // 4. Update Dimensions if it's an image replacement
+    // (Preserve scale/rotation/pos but update native resolution for math)
+    if (!sourcePath.startsWith('color:') && !isVideoSegment) {
+        const img = new Image();
+        img.src = `file://${sourcePath}`;
+        await new Promise(r => { img.onload = r; img.onerror = r; });
+        target.width = img.naturalWidth || 1920;
+        target.height = img.naturalHeight || 1080;
+    }
+
+    // 5. Finalize
+    if (isVideoSegment) {
+        renderVideoTrack();
+        ipcRenderer.invoke('save-video-segments', videoSegments);
+    } else {
+        renderBackgroundTrack();
+        ipcRenderer.invoke('save-backgrounds', backgrounds);
+    }
+    
+    updatePreview(wavesurfer.getCurrentTime());
+    showToast('Segment source replaced successfully');
+}
+
+timelineSplitBtn?.addEventListener('click', splitSelectedSegment);
+
+function splitSelectedSegment() {
+    const time = wavesurfer.getCurrentTime();
+    pushToHistory();
+
+    // 1. Check Backgrounds/Videos (selectedBackgroundId)
+    if (selectedBackgroundId) {
+        let seg = backgrounds.find(bg => bg.id === selectedBackgroundId) || 
+                  videoSegments.find(vs => vs.id === selectedBackgroundId);
+        
+        if (seg) {
+            if (time > seg.start + 0.1 && time < seg.end - 0.1) {
+                const newSeg = JSON.parse(JSON.stringify(seg));
+                newSeg.id = Date.now() + Math.random();
+                newSeg.start = time;
+                
+                const oldEnd = seg.end;
+                seg.end = time;
+                
+                if (backgrounds.includes(seg)) {
+                    backgrounds.push(newSeg);
+                    backgrounds.sort((a,b) => a.start - b.start);
+                    renderBackgroundTrack();
+                    ipcRenderer.invoke('save-backgrounds', backgrounds);
+                } else {
+                    videoSegments.push(newSeg);
+                    videoSegments.sort((a,b) => a.start - b.start);
+                    renderVideoTrack();
+                    ipcRenderer.invoke('save-video-segments', videoSegments);
+                }
+                
+                selectedBackgroundId = newSeg.id;
+                updatePreview(time);
+                showToast('Segment Split ✂️');
+                return;
+            }
+        }
+    }
+
+    // 2. Check Subtitles (selectedSubtitleIds)
+    if (selectedSubtitleIds.length === 1) {
+        const subId = selectedSubtitleIds[0];
+        const sub = subtitles.find(s => String(s.id).trim() === String(subId).trim());
+        if (sub) {
+            if (time > sub.start + 0.1 && time < sub.end - 0.1) {
+                const newSub = JSON.parse(JSON.stringify(sub));
+                newSub.id = Date.now() + Math.random();
+                newSub.start = time;
+                
+                sub.end = time;
+                
+                subtitles.push(newSub);
+                subtitles.sort((a,b) => a.start - b.start);
+                
+                selectedSubtitleIds = [newSub.id];
+                renderSubtitleTrack();
+                renderSubtitleList();
+                syncJassub();
+                updatePreview(time);
+                ipcRenderer.invoke('save-subtitles', subtitles);
+                showToast('Subtitle Split ✂️');
+                return;
+            }
+        }
+    }
+
+    // 3. Check Overlays (window.OverlayManager)
+    if (window.OverlayManager && window.OverlayManager.selectedId) {
+        const ovId = window.OverlayManager.selectedId;
+        const ov = window.OverlayManager.overlays.find(o => o.id === ovId);
+        if (ov) {
+            if (time > ov.start + 0.1 && time < ov.end - 0.1) {
+                const splitOffset = time - ov.start;
+                
+                // Get interpolated state at split point to set as new base for Segment 2
+                // Ensure we use the global instance correctly
+                const engine = window.KeyframeEngine || KeyframeEngine;
+                if (!engine) {
+                    showToast('Keyframe Engine not loaded. Split failed.', 'error');
+                    return;
+                }
+                const splitState = engine.getInterpolatedState(ov, time);
+
+                const newOv = JSON.parse(JSON.stringify(ov));
+                newOv.id = 'ov_' + Date.now() + Math.random().toString(36).substr(2, 5);
+                newOv.start = time;
+                
+                // Segment 2 gets splitState as its new base
+                Object.assign(newOv, splitState);
+
+                // Re-distribute keyframes
+                const originalKFs = ov.keyframes || [];
+                ov.keyframes = originalKFs.filter(k => k.timeOffset < splitOffset);
+                newOv.keyframes = originalKFs.filter(k => k.timeOffset > splitOffset).map(k => ({
+                    ...k,
+                    timeOffset: k.timeOffset - splitOffset
+                }));
+
+                ov.end = time;
+
+                window.OverlayManager.overlays.push(newOv);
+                window.OverlayManager.selectedId = newOv.id;
+                
+                window.OverlayManager.renderList();
+                window.OverlayManager.renderTimeline();
+                window.OverlayManager.renderCanvas(time);
+                window.OverlayManager._save();
+                
+                showToast('Overlay Split ✂️');
+                return;
+            }
+        }
+    }
+    
+    showToast('Playhead must be inside a selected segment to split.', 'info');
+}
 
 
 // Deselection Listener: Click outside blocks to clear
@@ -3653,6 +3869,13 @@ window.addEventListener('keydown', (e) => {
     if (e.key.toLowerCase() === 't') {
         e.preventDefault();
         applyStaircaseStack();
+        return;
+    }
+
+    // C = Split Segment
+    if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        splitSelectedSegment();
         return;
     }
 
@@ -4309,7 +4532,10 @@ if (window.AudioTimelineManager) {
 }
 
 exportVideoBtn?.addEventListener('click', async () => {
+    const bakingStart = Date.now();
     const assContent = generateAssContent();
+    const assGenerationTime = Date.now() - bakingStart;
+
     const ratioVal = aspectRatioSelector.value;
     let targetW = 1920, targetH = 1080;
     if (ratioVal === '9/16') { targetW = 1080; targetH = 1920; }
@@ -4359,6 +4585,32 @@ exportVideoBtn?.addEventListener('click', async () => {
             
             renderProgressBar.style.width = '100%';
             renderPercentage.textContent = '100%';
+            
+            // --- DETAILED PERFORMANCE BREAKDOWN ---
+            const t = result.timings || {};
+            const breakdownHtml = `
+                <div style="font-family: monospace; font-size: 9px; margin-top: 15px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 10px; color: #777;">
+                    <div style="display:flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>ASS BAKING (FE)</span>
+                        <span style="color: #bbb">${assGenerationTime}ms</span>
+                    </div>
+                    <div style="display:flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>VALIDATION</span>
+                        <span style="color: #bbb">${t.validation || 0}ms</span>
+                    </div>
+                    <div style="display:flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>COMPOSITION</span>
+                        <span style="color: #bbb">${t.prep || 0}ms</span>
+                    </div>
+                    <div style="display:flex; justify-content: space-between; margin-bottom: 2px;">
+                        <span>ENCODING (FF)</span>
+                        <span style="color: #4ade80; font-weight: bold;">${(t.render / 1000).toFixed(1)}s</span>
+                    </div>
+                </div>
+            `;
+            const perfContainer = document.getElementById('perf-breakdown');
+            if (perfContainer) perfContainer.innerHTML = breakdownHtml;
+
             renderDetail.innerHTML = `Encoding complete. Check details below.`;
             renderDetail.style.color = '#888';
             
@@ -4832,11 +5084,128 @@ function renderRecentColors() {
 
         input.addEventListener('change', () => {
         if (selectedBackgroundId) {
+            // Save BOTH to ensure all layout data (X/Y, Scale, Rot) survives reloads
             ipcRenderer.invoke('save-video-segments', videoSegments);
+            ipcRenderer.invoke('save-backgrounds', backgrounds);
         } else {
             ipcRenderer.invoke('save-subtitles', subtitles);
         }
     });
+});
+
+// Quick Scaling Presets
+document.querySelectorAll('.q-scale-btn').forEach(btn => {
+    btn.onclick = async () => {
+        if (!selectedBackgroundId) return;
+        const type = btn.dataset.type; // 'width' | 'height'
+        const seg = videoSegments.find(s => s.id === selectedBackgroundId) || backgrounds.find(s => s.id === selectedBackgroundId);
+        if (!seg) return;
+
+        let assetWidth = seg.width;
+        let assetHeight = seg.height;
+
+        if (!assetWidth || !assetHeight) {
+            // Lazy-load dimensions for older projects
+            const ext = seg.path.split('.').pop().toLowerCase();
+            const isVideoExt = ['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext);
+            if (isVideoExt) {
+                assetWidth = mainVideo.videoWidth || 1920;
+                assetHeight = mainVideo.videoHeight || 1080;
+            } else {
+                const img = new Image();
+                img.src = `file://${seg.path}`;
+                await new Promise(r => { img.onload = r; img.onerror = r; });
+                assetWidth = img.naturalWidth || 1920;
+                assetHeight = img.naturalHeight || 1080;
+                // Cache it for the current session at least
+                seg.width = assetWidth;
+                seg.height = assetHeight;
+            }
+        }
+
+        // 1. Get Project/Canvas Aspect Ratio (Absolute, no viewport dependency)
+        const ratioVal = aspectRatioSelector.value;
+        let canvasW = 1920, canvasH = 1080;
+        if (ratioVal === '9/16') { canvasW = 1080; canvasH = 1920; }
+        else if (ratioVal === '1/1') { canvasW = 1080; canvasH = 1080; }
+        else if (ratioVal === '4/5') { canvasW = 1080; canvasH = 1350; }
+        
+        const canvasAspect = canvasW / canvasH;
+        const assetAspect = assetWidth / assetHeight;
+        
+        // 2. Account for Rotation (Swap dimensions if rotated 90/270)
+        const rot = Math.abs((seg.rotation || 0) % 180);
+        const isSwapped = rot > 45 && rot < 135; // Rough check for 90-ish degrees
+        
+        let effectiveW = isSwapped ? assetHeight : assetWidth;
+        let effectiveH = isSwapped ? assetWidth : assetHeight;
+
+        // 3. Calculate Precise Scale relative to "Contain" baseline
+        // Note: The 'contain' baseline in the renderer itself is NOT rotation-aware (it contains the original box)
+        // BUT our user scale is applied AFTER rotation. 
+        // Logic: 
+        // Base Contain Scale = min(canvasW/assetWidth, canvasH/assetHeight)
+        // Current Displayed Width (unscaled) = assetWidth * BaseContainScale
+        // Current Displayed Height (unscaled) = assetHeight * BaseContainScale
+        
+        // If we rotate 90deg, the displayed "Width" becomes (assetHeight * BaseContainScale)
+        const containScale = Math.min(canvasW / assetWidth, canvasH / assetHeight);
+        let targetScale = 1.0;
+        
+        if (type === 'width') {
+            const currentDisplayedWidth = effectiveW * containScale;
+            targetScale = canvasW / currentDisplayedWidth;
+        } else {
+            const currentDisplayedHeight = effectiveH * containScale;
+            targetScale = canvasH / currentDisplayedHeight;
+        }
+
+        console.log(`[QuickScale] Type: ${type} | Canvas: ${canvasW}x${canvasH} | Asset: ${assetWidth}x${assetHeight} | Rot: ${seg.rotation} | Swapped: ${isSwapped} | Target: ${targetScale.toFixed(4)}`);
+
+        // 4. Reset Position to 50/50 for perfect alignment
+        if (bgPosXSlider) bgPosXSlider.value = 50;
+        if (bgPosYSlider) bgPosYSlider.value = 50;
+        if (bgPosXSlider) bgPosXSlider.dispatchEvent(new Event('input'));
+        if (bgPosYSlider) bgPosYSlider.dispatchEvent(new Event('input'));
+        
+        if (subScaleSlider) {
+            // Clamp to slider bounds but update input
+            const displayValue = Math.min(500, Math.round(targetScale * 100));
+            subScaleSlider.value = displayValue;
+            subScaleSlider.dispatchEvent(new Event('input'));
+            subScaleSlider.dispatchEvent(new Event('change'));
+            
+            // If the math requires more than 500%, we still apply it to the data
+            // (The input logic currently syncs from slider, let's ensure the input is correct)
+            if (subScaleInput) {
+                subScaleInput.value = Math.round(targetScale * 100);
+                subScaleInput.dispatchEvent(new Event('input')); // This triggers the manager save
+            }
+        }
+    };
+});
+
+// Quick Rotation Presets
+document.querySelectorAll('.q-rot-btn').forEach(btn => {
+    btn.onclick = () => {
+        const val = btn.dataset.val;
+        const offset = btn.dataset.offset;
+        if (subRotationSlider) {
+            if (offset) {
+                let current = parseInt(subRotationSlider.value) || 0;
+                let next = current + parseInt(offset);
+                // Wrap around or clamp? The slider is -180 to 180.
+                if (next > 180) next -= 360;
+                if (next < -180) next += 360;
+                subRotationSlider.value = next;
+            } else {
+                subRotationSlider.value = val;
+            }
+            // Dispatch input (for preview) and change (for persistence)
+            subRotationSlider.dispatchEvent(new Event('input'));
+            subRotationSlider.dispatchEvent(new Event('change'));
+        }
+    };
 });
 
 // Animation Chip Listener
@@ -5940,15 +6309,33 @@ function createVideoBlock(seg, widthPercent) {
     return block;
 }
 
-function addVideoSegmentAtTime(path, targetTime) {
+async function addVideoSegmentAtTime(path, targetTime) {
     const duration = getProjectDuration();
     const desiredDuration = parseFloat(document.getElementById('asset-default-dur')?.value) || 3.0;
     
+    // Capture Dimensions (Briefly load in background if not current substrate)
+    let vW = 1920, vH = 1080;
+    try {
+        const vProbe = document.createElement('video');
+        vProbe.src = `file://${path}`;
+        await new Promise((res) => {
+            vProbe.onloadedmetadata = () => {
+                vW = vProbe.videoWidth;
+                vH = vProbe.videoHeight;
+                res();
+            };
+            vProbe.onerror = () => res(); // Fallback to 1080p
+            setTimeout(res, 2000); // 2s timeout safety
+        });
+    } catch(e) {}
+
     videoSegments.push({
         id: Date.now() + Math.random(),
         start: targetTime,
         end: Math.min(duration, targetTime + desiredDuration),
         path: path,
+        width: vW,
+        height: vH,
         x: 50, y: 50,
         scale: 1.0,
         rotation: 0,
