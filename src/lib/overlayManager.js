@@ -5,6 +5,7 @@ class OverlayManager {
         this.onUpdate = null; // Callback for renderer to sync state
         this.onSelect = null;
         this.onDrag = null;
+        this.onChange = null; // New callback for sync
         this.onDeselect = null; // New callback for clearing external selections
         this.library = [];
         this.currentTime = 0;
@@ -75,6 +76,15 @@ class OverlayManager {
         if (!template) return;
 
         const id = 'ov_' + Date.now();
+        const start = this.currentTime;
+        const end = this.currentTime + 1.0;
+
+        // 💎 Find first available track (no overlap)
+        let targetTrack = 0;
+        while (this.hasCollision(id, targetTrack, start, end)) {
+            targetTrack++;
+        }
+
         const newOverlay = {
             id,
             path: template.path,
@@ -84,9 +94,9 @@ class OverlayManager {
             scale: 100,
             opacity: 100,
             rotation: 0,
-            start: this.currentTime,
-            end: this.currentTime + 3.0,
-            track: 0,
+            start,
+            end,
+            track: targetTrack,
             keyframes: []
         };
 
@@ -168,7 +178,28 @@ class OverlayManager {
 
             this.renderTimeline();
             this.renderCanvas(this.currentTime);
+            this._showProps(ov); // Refresh internal sliders
             if (this.onUpdate) this.onUpdate(this.overlays);
+            if (this.onChange) this.onChange(ov);
+        }
+    }
+
+    commitStaging(id) {
+        if (!id || !this.stagedProps[id]) return;
+        const ov = this.overlays.find(o => o.id === id);
+        if (ov) {
+            console.log(`[OverlayManager] Committing staged props to base for ${id}:`, this.stagedProps[id]);
+            Object.assign(ov, this.stagedProps[id]);
+            delete this.stagedProps[id];
+            this._save();
+        }
+    }
+
+    clearStaging(id) {
+        if (id) {
+            delete this.stagedProps[id];
+        } else {
+            this.stagedProps = {};
         }
     }
 
@@ -436,7 +467,8 @@ class OverlayManager {
 
         this.overlays.forEach(ov => {
             const block = document.createElement('div');
-            block.className = `ov-block ${ov.id === this.selectedId ? 'active' : ''}`;
+            const hasKfs = ov.keyframes && ov.keyframes.length > 0;
+            block.className = `ov-block ${ov.id === this.selectedId ? 'active' : ''} ${hasKfs ? 'has-keyframes' : ''}`;
             
             const trackIndex = ov.track || 0;
             const left = (ov.start / duration) * 100;
@@ -716,6 +748,19 @@ class OverlayManager {
                 };
 
                 const onMouseUpXY = () => {
+                    if (isDraggingXY) {
+                        const timeOffset = this.currentTime - ov.start;
+                        
+                        // 💎 SMART COMMIT: Persist the drag as either a base prop or a keyframe
+                        if (ov.keyframes && ov.keyframes.length > 0 && timeOffset > 0.05) {
+                            console.log(`[OverlayManager] Committing drag as KEYFRAME for ${ov.id}`);
+                            this.addKeyframeAtCurrentTime(ov.id);
+                        } else {
+                            console.log(`[OverlayManager] Committing drag as BASE PROP for ${ov.id}`);
+                            this.commitStaging(ov.id);
+                        }
+                    }
+
                     isDraggingXY = false;
                     if (rafId) cancelAnimationFrame(rafId);
                     document.removeEventListener('mousemove', onMouseMoveXY);
@@ -736,17 +781,29 @@ class OverlayManager {
         if (!this.ui.panel) return;
         this.ui.panel.style.display = 'block';
 
-        // Update Values
-        if (this.ui.scale) this.ui.scale.value = ov.scale;
-        if (this.ui.opacity) this.ui.opacity.value = ov.opacity;
-        if (this.ui.posX) this.ui.posX.value = (ov.x || 50).toFixed(1);
-        if (this.ui.posXSlider) this.ui.posXSlider.value = Math.round(ov.x || 50);
-        if (this.ui.posY) this.ui.posY.value = (ov.y || 50).toFixed(1);
-        if (this.ui.posYSlider) this.ui.posYSlider.value = Math.round(ov.y || 50);
-        if (this.ui.rotation) this.ui.rotation.value = Math.round(ov.rotation || 0);
-        if (this.ui.rotationSlider) this.ui.rotationSlider.value = Math.round(ov.rotation || 0);
-        if (this.ui.start) this.ui.start.value = ov.start.toFixed(2);
-        if (this.ui.end) this.ui.end.value = ov.end.toFixed(2);
+        // 💎 Use LIVE state (interpolated + staged)
+        const state = this.getLiveProps(ov.id) || ov;
+
+        // Clear any old animation highlights since we just selected a new overlay
+        document.querySelectorAll('.ov-anim-btn').forEach(b => b.classList.remove('active'));
+
+        // Update Values (Only if not being edited)
+        const isFocused = (el) => document.activeElement === el;
+
+        if (this.ui.scale && !isFocused(this.ui.scale)) this.ui.scale.value = state.scale;
+        if (this.ui.opacity && !isFocused(this.ui.opacity)) this.ui.opacity.value = state.opacity;
+        
+        if (this.ui.posX && !isFocused(this.ui.posX)) this.ui.posX.value = (state.x || 50).toFixed(1);
+        if (this.ui.posXSlider && !isFocused(this.ui.posXSlider)) this.ui.posXSlider.value = Math.round(state.x || 50);
+        
+        if (this.ui.posY && !isFocused(this.ui.posY)) this.ui.posY.value = (state.y || 50).toFixed(1);
+        if (this.ui.posYSlider && !isFocused(this.ui.posYSlider)) this.ui.posYSlider.value = Math.round(state.y || 50);
+        
+        if (this.ui.rotation && !isFocused(this.ui.rotation)) this.ui.rotation.value = Math.round(state.rotation || 0);
+        if (this.ui.rotationSlider && !isFocused(this.ui.rotationSlider)) this.ui.rotationSlider.value = Math.round(state.rotation || 0);
+        
+        if (this.ui.start && !isFocused(this.ui.start)) this.ui.start.value = ov.start.toFixed(2);
+        if (this.ui.end && !isFocused(this.ui.end)) this.ui.end.value = ov.end.toFixed(2);
 
         if (skipListeners) return;
         if (this._selectedListenersId === ov.id) return; // Already bound

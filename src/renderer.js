@@ -55,6 +55,45 @@ let viewportScale = 1.0; // Global scale for coordinate mapping
 let isPanningCanvas = false;
 let isResizingSidebar = false;
 let isResizingTimeline = false;
+// Zoom Hotkeys (0 for min, 1 for max)
+window.addEventListener('keydown', (e) => {
+    // Ignore if typing in an input or textarea
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+    if (e.key === '0') {
+        if (zoomSlider) {
+            zoomSlider.value = 1;
+            zoomSlider.dispatchEvent(new Event('input'));
+        }
+    } else if (e.key === '1') {
+        if (zoomSlider) {
+            zoomSlider.value = 1000;
+            zoomSlider.dispatchEvent(new Event('input'));
+        }
+    } else if (e.key === '[') {
+        if (window.wavesurfer) {
+            window.wavesurfer.setTime(0);
+            if (window.mainVideo) window.mainVideo.currentTime = 0;
+            const scrollWrapper = document.getElementById('timeline-scroll-wrapper');
+            if (scrollWrapper) scrollWrapper.scrollLeft = 0;
+            renderCanvas();
+        }
+    } else if (e.key === ']') {
+        if (window.wavesurfer) {
+            const duration = window.wavesurfer.getDuration();
+            window.wavesurfer.setTime(duration);
+            if (window.mainVideo) window.mainVideo.currentTime = duration;
+            const scrollWrapper = document.getElementById('timeline-scroll-wrapper');
+            if (scrollWrapper) scrollWrapper.scrollLeft = scrollWrapper.scrollWidth;
+            renderCanvas();
+        }
+    } else if (e.key.toLowerCase() === 'u') {
+        if (typeof resetSelectedSegmentsTiming === 'function') {
+            resetSelectedSegmentsTiming();
+        }
+    }
+});
+
 let isSKeyPressed = false;
 let isRKeyPressed = false;
 let lastMouseY = 0;
@@ -1072,6 +1111,7 @@ function initWavesurfer() {
         if (isVideo || videoSegments.length > 0) {
             syncMultiSegmentVideo(time);
         }
+        updatePreview(time, true); // 💎 Critical: Keep UI/Overlays/Subs in sync during playback
         if (window.AudioTimelineManager) {
             window.AudioTimelineManager.syncPlayback(time, wavesurfer.isPlaying());
         }
@@ -1081,6 +1121,7 @@ function initWavesurfer() {
         if (isVideo || videoSegments.length > 0) {
             syncMultiSegmentVideo(time, true); // Force update on seek
         }
+        updatePreview(time, false); // 💎 Force full preview refresh on seek
         if (window.AudioTimelineManager) {
             window.AudioTimelineManager.syncPlayback(time, wavesurfer.isPlaying());
         }
@@ -1536,81 +1577,74 @@ function updatePreview(time, skipVideoSync = false) {
     if (window.AudioVisualizer) {
         window.AudioVisualizer.tick(time, getPeakAt);
     }
+
+    // 💡 REFINED SELECTION LOGIC:
+    // Every visible text segment on the canvas MUST be clickable.
     const allActiveSubs = subtitles.filter(s => time >= s.start && time <= s.end);
-    const primarySub = getActivePrimarySub(time);
-    const secondarySubs = allActiveSubs.filter(s => s !== primarySub);
+    
+    // Which sub should be the MAIN "Primary" preview (full opacity, standard style)?
+    // Only a sub that is CURRENTLY SELECTED and UNDER THE PLAYHEAD gets this status.
+    const selectedAtPlayhead = allActiveSubs.find(s => selectedSubtitleIds.some(sid => String(sid).trim() === String(s.id).trim()));
+    
+    let mainCanvasSub = null;
+    if (selectedAtPlayhead) {
+        mainCanvasSub = selectedAtPlayhead;
+    } else if (selectedSubtitleIds.length === 0 && allActiveSubs.length > 0) {
+        // If nothing is selected anywhere, naturally highlight the first sub under the playhead
+        mainCanvasSub = allActiveSubs[0];
+    }
+
+    // Every other visible sub (including unselected playhead subs) gets rendered as a clickable "Secondary" layer
+    const secondarySubs = allActiveSubs.filter(s => s !== mainCanvasSub);
     
     // Clean up previous secondary preview elements
     const overlay = document.getElementById('subtitle-overlay');
     overlay.querySelectorAll('.preview-text-secondary').forEach(el => el.remove());
 
-    // Render secondary subs first (behind primary)
     secondarySubs.forEach(sub => {
         const el = document.createElement('div');
         el.className = 'preview-text-secondary';
-        el.style.pointerEvents = 'auto'; // Interactive for selection
+        el.style.pointerEvents = 'auto'; 
         el.style.cursor = 'pointer';
         el.style.opacity = jassubActive ? '0' : '0.7';
         applySubStyle(el, sub, time);
         
-        // Make selectable and seamlessly draggable by clicking
         el.addEventListener('mousedown', (e) => {
-            if (e.button !== 0) return; // Only left click
+            if (e.button !== 0) return;
             e.stopPropagation();
-            console.log(`[Selection] Secondary Click | id: ${sub.id} | text: "${sub.text}"`);
-            
             if (e.shiftKey || e.ctrlKey || e.metaKey) {
                 if (selectedSubtitleIds.some(sid => String(sid).trim() === String(sub.id).trim())) {
                     selectedSubtitleIds = selectedSubtitleIds.filter(id => String(id).trim() !== String(sub.id).trim());
-                    console.log(`[Selection] Toggle OFF | Remaining: ${selectedSubtitleIds.length}`);
                 } else {
                     selectedSubtitleIds.push(sub.id);
-                    console.log(`[Selection] Toggle ON | Total: ${selectedSubtitleIds.length}`);
                 }
             } else {
                 selectedSubtitleIds = [sub.id];
-                console.log(`[Selection] Direct Selection (Secondary) | id: ${sub.id}`);
                 if (window.OverlayManager) window.OverlayManager.deselect();
             }
-            
-            // Consolidate UI updates
             onSelectionChanged();
-            
-            // Seamlessly transfer drag state so they can click-and-drag in one motion
-            draggingSubtitle = sub; // LOCK TARGET
+            draggingSubtitle = sub;
             isDraggingText = true;
             dragStartX = e.clientX;
             dragStartY = e.clientY;
-
-            let startX = sub.x ?? 0.5;
-            let startY = sub.y ?? 0.8;
-            
-            // Migration check
-            if (startX > 1.2) startX /= 100;
-            if (startY > 1.2) startY /= 100;
-
-            initialSubX = startX;
-            initialSubY = startY;
+            initialSubX = sub.x > 1.2 ? sub.x / 100 : sub.x;
+            initialSubY = sub.y > 1.2 ? sub.y / 100 : sub.y;
         });
-
-        // Insert at END so secondary subs sit ON TOP of primary (which is the first child)
         overlay.appendChild(el);
     });
 
-    // ⚡ SELECTION PRIORITY: Sidebar follows manual selection (Yellow) first, then playhead (White).
+    // Handle Primary Preview Rendering
+    if (mainCanvasSub) {
+        applySubStyle(previewText, mainCanvasSub, time);
+        previewText.style.display = 'block';
+        previewText.style.opacity = jassubActive ? '0' : '1';
+    } else {
+        previewText.style.display = 'none';
+    }
+
+    // 🚨 SYNC UI: The sidebar and property panels need an "activeSub" context
     const activeSub = getSidebarTargetSub(time);
     if (activeSub) {
-        // Only render the "Active" preview text if it's actually under the playhead
-        const isUnderPlayhead = time >= activeSub.start && time <= activeSub.end;
-        if (isUnderPlayhead) {
-            applySubStyle(previewText, activeSub, time);
-            previewText.style.opacity = jassubActive ? '0' : '1';
-        } else {
-            // Selected but NOT under playhead: Hide preview text (standard NLE behavior)
-            // but the SIDEBAR will still edit the selected one (handled in syncing logic).
-            previewText.style.display = 'none';
-        }
-        
         // Wrap box reset
         previewWrapBox.style.padding = '0';
         previewWrapBox.style.justifyContent = 'flex-start';
@@ -1623,6 +1657,9 @@ function updatePreview(time, skipVideoSync = false) {
         
         // Show Properties Panel
         subPropsPanel.classList.add('visible');
+    } else {
+        subPropsPanel.classList.remove('visible');
+    }
         
         // Background Track Preview Logic - USE THE PASSED TIME PARAMETER
         let activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
@@ -1764,41 +1801,6 @@ function updatePreview(time, skipVideoSync = false) {
         if (isVideo && mainVideo.readyState >= 2) {
             mainVideo.currentTime = time;
         }
-    } else {
-        previewText.style.display = 'none';
-        subPropsPanel.classList.remove('visible');
-        
-        // Background Track Preview Logic - Fallback for gaps
-        const activeBG = backgrounds.find(bg => time >= bg.start && time <= bg.end);
-        if (activeBG) {
-            videoContainer.style.backgroundImage = 'none';
-            if (canvasBg) {
-                canvasBg.style.backgroundImage = `url('file://${activeBG.path.replace(/\\/g, '/')}')`;
-                canvasBg.style.backgroundSize = 'contain';
-                canvasBg.style.backgroundRepeat = 'no-repeat';
-                canvasBg.style.backgroundPosition = 'center';
-                
-                const scale = activeBG.scale ?? 1.0;
-                const rotation = activeBG.rotation ?? 0;
-                const x = activeBG.x ?? 50;
-                const y = activeBG.y ?? 50;
-                canvasBg.style.transform = `translate(${x - 50}%, ${y - 50}%) scale(${scale}) rotate(${rotation}deg)`;
-            }
-            bgPosControls.classList.remove('hidden');
-        } else {
-             videoContainer.style.backgroundImage = 'none';
-             if (canvasBg) {
-                 canvasBg.style.backgroundImage = 'none';
-                 canvasBg.style.backgroundColor = globalCanvasColor.substring(0, 7);
-                 canvasBg.style.transform = 'none';
-             }
-             bgPosControls.classList.add('hidden');
-        }
-
-        if (isVideo && mainVideo.readyState >= 2) {
-            mainVideo.currentTime = time;
-        }
-    }
     
     syncTimelineHighlights();
 
@@ -2416,6 +2418,41 @@ function renderSubtitleTrack() {
 }
 
 // Track Context Menu
+/**
+ * Resets the timing of selected segments (or an explicitly provided one) to their original source values.
+ */
+function resetSelectedSegmentsTiming(explicitSub = null) {
+    const targetSubs = (explicitSub && !selectedSubtitleIds.includes(explicitSub.id))
+        ? [explicitSub]
+        : subtitles.filter(s => selectedSubtitleIds.some(sid => String(sid).trim() === String(s.id).trim()));
+
+    if (targetSubs.length === 0) {
+        showToast('Select a segment to reset timing.');
+        return;
+    }
+    
+    pushToHistory();
+    
+    targetSubs.forEach(s => {
+        if (s.originalStart !== undefined) s.start = s.originalStart;
+        if (s.originalEnd !== undefined) s.end = s.originalEnd;
+        if (s.originalTrack !== undefined) {
+            let finalTrack = s.originalTrack;
+            while (hasCollision(s.id, finalTrack, s.start, s.end)) {
+                finalTrack++;
+            }
+            s.track = finalTrack;
+        }
+    });
+    
+    renderSubtitleTrack();
+    renderSubtitleList();
+    updatePreview(wavesurfer.getCurrentTime());
+    syncJassub();
+    ipcRenderer.invoke('save-subtitles', subtitles);
+    showToast(`Reset ${targetSubs.length} segment(s) to original timing`);
+}
+
 function showTrackContextMenu(x, y, sub, totalTracks) {
     // Remove any existing context menu
     const existingMenu = document.getElementById('track-context-menu');
@@ -2460,28 +2497,10 @@ function showTrackContextMenu(x, y, sub, totalTracks) {
     resetItem.className = 'context-menu-item';
     resetItem.style.borderTop = '1px dashed rgba(255, 255, 255, 0.2)';
     resetItem.style.marginTop = '4px';
-    resetItem.textContent = 'Reset Original Timing';
+    resetItem.textContent = 'Reset Original Timing (U)';
     resetItem.addEventListener('click', () => {
-        const targetSubs = selectedSubtitleIds.includes(sub.id)
-            ? subtitles.filter(s => selectedSubtitleIds.includes(s.id))
-            : [sub];
-        
-        targetSubs.forEach(s => {
-            if (s.originalStart !== undefined) s.start = s.originalStart;
-            if (s.originalEnd !== undefined) s.end = s.originalEnd;
-            if (s.originalTrack !== undefined) {
-                let finalTrack = s.originalTrack;
-                while (hasCollision(s.id, finalTrack, s.start, s.end)) {
-                    finalTrack++;
-                }
-                s.track = finalTrack;
-            }
-        });
-        
+        resetSelectedSegmentsTiming(sub);
         menu.remove();
-        renderSubtitleTrack();
-        ipcRenderer.invoke('save-subtitles', subtitles);
-        showToast(`Reset ${targetSubs.length} segment(s) to original timing`);
     });
     menu.appendChild(resetItem);
 
@@ -3401,6 +3420,7 @@ if (subTimelineToggle) {
         if (subtitleContainer) {
             if (e.target.checked) subtitleContainer.classList.remove('collapsed-track');
             else subtitleContainer.classList.add('collapsed-track');
+            saveTrackVisibility('subs', e.target.checked);
         }
     });
 }
@@ -3413,6 +3433,7 @@ if (overlayTimelineToggle) {
         if (container) {
             if (e.target.checked) container.classList.remove('collapsed-track');
             else container.classList.add('collapsed-track');
+            saveTrackVisibility('overlays', e.target.checked);
         }
     });
 }
@@ -3425,6 +3446,7 @@ if (videoTimelineToggle) {
         if (container) {
             if (e.target.checked) container.classList.remove('collapsed-track');
             else container.classList.add('collapsed-track');
+            saveTrackVisibility('video', e.target.checked);
         }
     });
 }
@@ -3437,6 +3459,7 @@ if (bgTimelineToggle) {
         if (container) {
             if (e.target.checked) container.classList.remove('collapsed-track');
             else container.classList.add('collapsed-track');
+            saveTrackVisibility('bg', e.target.checked);
         }
     });
 }
@@ -3458,8 +3481,9 @@ function applyStaircaseStack() {
     // 2. Sort by start time (chronological)
     targetSubs.sort((a, b) => a.start - b.start);
     
-    // 3. Find the end point of the last segment in the selection
-    const finalEnd = Math.max(...targetSubs.map(s => s.end));
+    // 3. Find the end point of the chronologically last segment
+    // Using the last segment's end prevents the stack from "going too far" if a weirdly long segment was selected
+    const finalEnd = targetSubs[targetSubs.length - 1].end;
     
     // 4. Apply transformation (Inverted Track Stack + Vertical Arrangement)
     const stackCount = targetSubs.length;
@@ -3587,8 +3611,47 @@ zoomSlider.addEventListener('input', (e) => {
 
 document.getElementById('audio-timeline-toggle')?.addEventListener('change', (e) => {
     const track = document.getElementById('audio-track-container');
-    if (track) track.style.display = e.target.checked ? 'block' : 'none';
+    if (track) {
+        track.style.display = e.target.checked ? 'block' : 'none';
+        saveTrackVisibility('audio', e.target.checked);
+    }
 });
+
+function saveTrackVisibility(key, isVisible) {
+    localStorage.setItem(`timeline_visibility_${key}`, isVisible);
+}
+
+function initTrackVisibility() {
+    const tracks = {
+        'subs': { toggleId: 'sub-timeline-toggle', containerId: 'subtitle-track-container', type: 'class' },
+        'overlays': { toggleId: 'overlay-timeline-toggle', containerId: 'overlay-track-container', type: 'class' },
+        'video': { toggleId: 'video-timeline-toggle', containerId: 'video-track-container', type: 'class' },
+        'bg': { toggleId: 'bg-timeline-toggle', containerId: 'background-track-container', type: 'class' },
+        'audio': { toggleId: 'audio-timeline-toggle', containerId: 'audio-track-container', type: 'display' }
+    };
+
+    Object.entries(tracks).forEach(([key, cfg]) => {
+        const saved = localStorage.getItem(`timeline_visibility_${key}`);
+        if (saved !== null) {
+            const isVisible = saved === 'true';
+            const toggle = document.getElementById(cfg.toggleId);
+            const container = document.getElementById(cfg.containerId);
+            
+            if (toggle) toggle.checked = isVisible;
+            if (container) {
+                if (cfg.type === 'class') {
+                    if (isVisible) container.classList.remove('collapsed-track');
+                    else container.classList.add('collapsed-track');
+                } else {
+                    container.style.display = isVisible ? 'block' : 'none';
+                }
+            }
+        }
+    });
+}
+
+// Run init
+initTrackVisibility();
 
 aspectRatioSelector.addEventListener('change', () => {
     const value = aspectRatioSelector.value;
@@ -3737,29 +3800,52 @@ function initOverlayControls() {
             renderSubtitleList();
             renderSubtitleTrack();
             
-            // Sync Design Tab sliders to this overlay
-            subScaleSlider.value = ov.scale;
-            subScaleInput.value = ov.scale;
-            subRotationSlider.value = ov.rotation || 0;
-            subRotationInput.value = ov.rotation || 0;
-            subPosXSlider.value = ov.x;
-            subPosXInput.value = ov.x.toFixed(1);
-            subPosYSlider.value = ov.y;
-            subPosYInput.value = ov.y.toFixed(1);
+            // Initial Sync
+            syncDesignTabToOverlay(ov);
         };
 
         window.OverlayManager.onDrag = (ov) => {
-            if (!ov) return;
-            subPosXSlider.value = ov.x;
-            subPosXInput.value = ov.x.toFixed(1);
-            subPosYSlider.value = ov.y;
-            subPosYInput.value = ov.y.toFixed(1);
+            if (ov) syncDesignTabToOverlay(ov);
+        };
+
+        window.OverlayManager.onChange = (ov) => {
+            if (ov && window.OverlayManager.selectedId === ov.id) {
+                syncDesignTabToOverlay(ov);
+            }
         };
 
         window.OverlayManager.onDeselect = () => {
             renderSubtitleList();
             renderSubtitleTrack();
         };
+    }
+}
+
+function syncDesignTabToOverlay(ov) {
+    if (!ov) return;
+    
+    // 💎 Use LIVE state (interpolated + staged)
+    const state = (window.OverlayManager && window.OverlayManager.getLiveProps) 
+        ? window.OverlayManager.getLiveProps(ov.id) 
+        : ov;
+
+    const isFocused = (el) => document.activeElement === el;
+
+    if (typeof subScaleSlider !== 'undefined' && subScaleSlider) {
+        if (!isFocused(subScaleSlider)) subScaleSlider.value = state.scale;
+        if (!isFocused(subScaleInput)) subScaleInput.value = state.scale;
+    }
+    if (typeof subRotationSlider !== 'undefined' && subRotationSlider) {
+        if (!isFocused(subRotationSlider)) subRotationSlider.value = state.rotation || 0;
+        if (!isFocused(subRotationInput)) subRotationInput.value = state.rotation || 0;
+    }
+    if (typeof subPosXSlider !== 'undefined' && subPosXSlider) {
+        if (!isFocused(subPosXSlider)) subPosXSlider.value = state.x;
+        if (!isFocused(subPosXInput)) subPosXInput.value = state.x.toFixed(1);
+    }
+    if (typeof subPosYSlider !== 'undefined' && subPosYSlider) {
+        if (!isFocused(subPosYSlider)) subPosYSlider.value = state.y;
+        if (!isFocused(subPosYInput)) subPosYInput.value = state.y.toFixed(1);
     }
 }
 
@@ -5818,6 +5904,38 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         };
     }
+
+    // Animation Presets
+    document.querySelectorAll('.ov-anim-btn').forEach(btn => {
+        btn.onclick = (e) => {
+            const animType = e.currentTarget.dataset.anim;
+            
+            // Visual Highlight (New)
+            document.querySelectorAll('.ov-anim-btn').forEach(b => b.classList.remove('active'));
+            e.currentTarget.classList.add('active');
+
+            if (window.OverlayManager && window.OverlayManager.selectedId) {
+                const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+                if (ov && window.OverlayAnimationLibrary) {
+                    const durInput = document.getElementById('ov-anim-duration');
+                    const duration = parseFloat(durInput?.value) || 0.5;
+                    const bounceToggle = document.getElementById('ov-anim-bounce');
+                    const bounce = bounceToggle ? bounceToggle.checked : false;
+                    
+                    // ❗ Critical: Commit static staged overrides (from dragging) so animation keyframes use correctly tuned base values
+                    window.OverlayManager.commitStaging(ov.id); 
+                    window.OverlayAnimationLibrary.apply(ov, animType, duration, bounce);
+                    
+                    // Refresh view
+                    window.OverlayManager.renderTimeline();
+                    window.OverlayManager.renderCanvas(window.OverlayManager.currentTime);
+                    window.OverlayManager._save();
+                    
+                    showToast(`🎬 Animation applied: ${animType}`);
+                }
+            }
+        };
+    });
 });
 
 let cachedFonts = null;
@@ -6607,3 +6725,102 @@ document.getElementById('play-rendered-video-btn')?.addEventListener('click', ()
         ipcRenderer.invoke('open-file-in-system', lastRenderedVideoPath);
     }
 });
+
+// --- Project Save & Load ---
+async function saveProject() {
+    try {
+        const state = {
+            subtitles: subtitles,
+            markers: markers,
+            backgrounds: backgrounds,
+            videoSegments: videoSegments,
+            projectAssets: projectAssets,
+            mgOverlays: window.OverlayManager ? window.OverlayManager.overlays : [],
+            audioSegments: window.AudioTimelineManager ? window.AudioTimelineManager.segments : [],
+            canvasColor: globalCanvasColor,
+            aspectRatio: document.getElementById('aspect-ratio-selector')?.value || '16:9',
+            currentVideoPath: currentVideoPath,
+            currentAudioPath: currentAudioPath,
+            currentSubPath: currentSubPath,
+            outputDirectory: currentOutputDirectory
+        };
+
+        const result = await ipcRenderer.invoke('save-project-file', state);
+        if (result.success) {
+            console.log('[Project] Saved successfully:', result.filePath);
+            // Optionally show a notification
+        }
+    } catch (e) {
+        console.error('[Project] Save failed:', e);
+    }
+}
+
+async function loadProject() {
+    try {
+        const data = await ipcRenderer.invoke('load-project-file');
+        if (!data) return;
+
+        console.log('[Project] Loading data...', data);
+
+        // 1. Hydrate Globals
+        subtitles = data.subtitles || [];
+        markers = data.markers || [];
+        backgrounds = data.backgrounds || [];
+        videoSegments = data.videoSegments || [];
+        projectAssets = data.projectAssets || [];
+        globalCanvasColor = data.canvasColor || '#ffffff';
+        currentVideoPath = data.currentVideoPath || '';
+        currentAudioPath = data.currentAudioPath || '';
+        currentSubPath = data.currentSubPath || '';
+        currentOutputDirectory = data.outputDirectory || null;
+
+        // 2. Hydrate Managers
+        if (window.OverlayManager && data.mgOverlays) {
+            window.OverlayManager.overlays = data.mgOverlays;
+        }
+        if (window.AudioTimelineManager && data.audioSegments) {
+            window.AudioTimelineManager.segments = data.audioSegments;
+        }
+
+        // 3. Media Reload
+        if (currentVideoPath) {
+            mainVideo.src = `file://${currentVideoPath}`;
+            isVideo = true;
+            videoContainer.style.display = 'block';
+            canvasBg.style.display = 'block';
+        }
+        if (currentAudioPath && wavesurfer) {
+            wavesurfer.load(currentAudioPath);
+        }
+
+        // 4. Reset Session State
+        undoStack = [];
+        redoStack = [];
+        selectedSubtitleIds = [];
+        selectedBackgroundId = null;
+
+        // 5. UI Update
+        if (document.getElementById('aspect-ratio-selector') && data.aspectRatio) {
+            document.getElementById('aspect-ratio-selector').value = data.aspectRatio;
+        }
+        
+        // Refresh Preview & Timeline
+        renderCanvas();
+        if (typeof updateProjectDuration === 'function') updateProjectDuration();
+        if (typeof renderTimeline === 'function') renderTimeline();
+        if (typeof updateSubtitleList === 'function') updateSubtitleList();
+        
+        // Update Media Info Display
+        if (document.getElementById('active-video-path')) document.getElementById('active-video-path').textContent = currentVideoPath || 'None loaded';
+        if (document.getElementById('active-audio-path')) document.getElementById('active-audio-path').textContent = currentAudioPath || 'None loaded';
+        if (document.getElementById('active-sub-path')) document.getElementById('active-sub-path').textContent = currentSubPath || 'None loaded';
+
+        console.log('[Project] Loaded successfully');
+    } catch (e) {
+        console.error('[Project] Load failed:', e);
+    }
+}
+
+// Bind Buttons
+document.getElementById('save-project-btn-new')?.addEventListener('click', saveProject);
+document.getElementById('load-project-btn-new')?.addEventListener('click', loadProject);

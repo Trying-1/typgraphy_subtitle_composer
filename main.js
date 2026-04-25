@@ -430,6 +430,42 @@ ipcMain.handle('save-srt', async (event, srtContent) => {
     return filePath;
 });
 
+ipcMain.handle('save-project-file', async (event, projectData) => {
+    const result = await dialog.showSaveDialog({
+        title: 'Save Project',
+        defaultPath: 'project.json',
+        filters: [{ name: 'Project JSON', extensions: ['json'] }]
+    });
+    
+    if (result.canceled) return { success: false };
+    
+    try {
+        fs.writeFileSync(result.filePath, JSON.stringify(projectData, null, 2));
+        return { success: true, filePath: result.filePath };
+    } catch (e) {
+        console.error('Failed to save project file', e);
+        return { success: false, error: e.message };
+    }
+});
+
+ipcMain.handle('load-project-file', async () => {
+    const result = await dialog.showOpenDialog({
+        title: 'Open Project',
+        filters: [{ name: 'Project JSON', extensions: ['json'] }],
+        properties: ['openFile']
+    });
+    
+    if (result.canceled) return null;
+    
+    try {
+        const content = fs.readFileSync(result.filePaths[0], 'utf-8');
+        return JSON.parse(content);
+    } catch (e) {
+        console.error('Failed to load project file', e);
+        return null;
+    }
+});
+
 ipcMain.handle('import-tts-json', async () => {
     const config = loadConfig();
     const result = await dialog.showOpenDialog({

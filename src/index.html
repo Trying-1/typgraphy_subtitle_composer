@@ -433,6 +433,30 @@
                                         </div>
                                     </div>
                                 </div>
+
+                                <div class="control-group" id="ov-animations-group">
+                                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                                        <label style="margin-bottom: 0;">Entrance Animations</label>
+                                        <div style="display: flex; align-items: center; gap: 8px;">
+                                            <div style="display: flex; align-items: center; gap: 4px;">
+                                                <span class="help-text-mini" style="font-size: 9px; opacity: 0.7;">Duration (s)</span>
+                                                <input type="number" id="ov-anim-duration" value="0.5" step="0.1" min="0.1" max="5.0" style="width: 42px; background: #222; border: 1px solid #444; color: white; border-radius: 4px; padding: 1px 4px; font-size: 10px;">
+                                            </div>
+                                            <div style="display: flex; align-items: center; gap: 4px;">
+                                                <input type="checkbox" id="ov-anim-bounce" checked style="width: 12px; height: 12px; cursor: pointer;">
+                                                <span class="help-text-mini" style="font-size: 9px; opacity: 0.7;">Bounce</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="anim-presets-grid">
+                                        <button class="ov-anim-btn" data-anim="none" title="No animation (static)">🚫 None</button>
+                                        <button class="ov-anim-btn" data-anim="slide-up" title="Slide from bottom">↑ Slide</button>
+                                        <button class="ov-anim-btn" data-anim="popup" title="Elastic popup">✨ Pop</button>
+                                        <button class="ov-anim-btn" data-anim="fade-in" title="Simple fade">🌫️ Fade</button>
+                                        <button class="ov-anim-btn" data-anim="slide-left" title="Slide from right">← Slide</button>
+                                        <button class="ov-anim-btn" data-anim="slide-right" title="Slide from left">→ Slide</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -593,6 +617,12 @@
                                 </div>
                             </div>
                             <div class="btn-group-grid">
+                                <button id="save-project-btn-new" class="btn-premium full-width">
+                                    <span>💾</span> Save Project File
+                                </button>
+                                <button id="load-project-btn-new" class="btn-premium full-width">
+                                    <span>📂</span> Open Project File
+                                </button>
                                 <button id="new-project-btn" class="btn-premium rose full-width">
                                     <span>✨</span> New Project
                                 </button>
@@ -960,6 +990,7 @@
     <script src="lib/jassub/jassub.bundle.js"></script>
     <script src="lib/animations.js"></script>
     <script src="lib/keyframeEngine.js"></script>
+    <script src="lib/overlayAnimationLibrary.js"></script>
     <script src="lib/fontPicker.js"></script>
     <script src="lib/colorPicker.js"></script>
     <script src="lib/overlayPicker.js"></script>

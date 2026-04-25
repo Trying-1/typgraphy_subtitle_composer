@@ -2685,7 +2685,7 @@ input[type=number]::-webkit-outer-spin-button {
     left: 0;
     width: 100%;
     height: 100%;
-    pointer-events: none;
+    pointer-events: auto;
     z-index: 4; /* Below subtitles (5) */
 }
 
@@ -3390,4 +3390,55 @@ select.btn-premium option {
 .input-with-label input:focus {
     border-color: #4f46e5;
     outline: none;
+}
+
+/* Quick Animation Presets Grid */
+.anim-presets-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.ov-anim-btn {
+    background: #374151;
+    border: 1px solid #4b5563;
+    color: #e5e7eb;
+    padding: 6px 4px;
+    border-radius: 6px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.ov-anim-btn:hover {
+    background: #4b5563;
+    border-color: #6366f1;
+    color: white;
+    transform: translateY(-1px);
+}
+
+.ov-anim-btn:active {
+    transform: translateY(0);
+    background: #6366f1;
+}
+
+.ov-anim-btn.active {
+    background: #6366f1;
+    border-color: #818cf8;
+    color: white;
+    box-shadow: 0 0 12px rgba(99, 102, 241, 0.4);
+}
+
+.ov-block.has-keyframes {
+    background: linear-gradient(to right, #8b5cf6, #6d28d9) !important;
+    border-color: #c4b5fd !important;
+}
+
+.ov-block.has-keyframes:hover {
+    box-shadow: 0 0 10px rgba(139, 92, 246, 0.4);
 }
