@@ -109,7 +109,8 @@
                             <div class="control-group picker-group">
                                 <div class="section-actions-row compact-tabs">
                                     <button class="mini-tab-btn active" id="layer-primary">Text</button>
-                                    <button class="mini-tab-btn" id="layer-outline">BG</button>
+                                    <button class="mini-tab-btn" id="layer-outline">Stroke</button>
+                                    <button class="mini-tab-btn" id="layer-bg">BG</button>
                                     <button class="mini-tab-btn" id="layer-shadow">Shadow</button>
                                     <button class="mini-tab-btn" id="layer-highlight">HL</button>
                                     <button class="mini-tab-btn" id="layer-highlight-shadow">HL Shd</button>
@@ -149,6 +150,18 @@
                                     </div>
                                 </div>
                             </div>
+                            <div class="control-group">
+                                <div class="section-header-row">
+                                    <label>Stroke: </label>
+                                </div>
+                                <div class="size-controls-stack">
+                                    <div class="size-inputs-row">
+                                        <span class="help-text-mini">Size:</span>
+                                        <input type="range" id="sub-stroke-width" min="0" max="20" value="0" class="size-slider" step="0.5">
+                                        <input type="number" id="sub-stroke-width-input" value="0" min="0" max="20" step="0.5">
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Subtab 3: Font -->
@@ -165,6 +178,13 @@
                                 <div class="size-inputs-row">
                                     <input type="range" id="sub-wrap-slider" min="10" max="100" value="95" class="size-slider">
                                     <input type="number" id="sub-wrap" value="95" min="10" max="100" title="Wrap Width (%)">
+                                </div>
+                            </div>
+                            <div class="control-group spacing-group">
+                                <label>Letter Spacing (px): </label>
+                                <div class="size-inputs-row">
+                                    <input type="range" id="sub-spacing-slider" min="-20" max="100" value="0" class="size-slider" step="0.5">
+                                    <input type="number" id="sub-spacing-input" value="0" min="-20" max="100" step="0.5" title="Letter Spacing (px)">
                                 </div>
                             </div>
                             <div class="control-group">
@@ -727,6 +747,9 @@
                                 </button>
                                 <button id="export-ass-btn" class="btn-premium outline">
                                     <span>📄</span> .ASS
+                                </button>
+                                <button id="export-zip-btn" class="btn-premium outline full-width" title="Export audio and JSON timestamps zipped">
+                                    <span>📦</span> Export Audio + JSON (.ZIP)
                                 </button>
                                 
                                 <button id="export-video-btn" class="btn-premium emerald full-width large-hero" title="Render video with subtitles">

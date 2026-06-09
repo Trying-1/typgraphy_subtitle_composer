@@ -507,6 +507,92 @@ ipcMain.handle('read-file-content', async (event, filePath) => {
     }
 });
 
+// --- ZIP Export Helper Functions ---
+function crc32(buffer) {
+    const table = new Int32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let j = 0; j < 8; j++) {
+            c = ((c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1));
+        }
+        table[i] = c;
+    }
+    let crc = -1;
+    for (let i = 0; i < buffer.length; i++) {
+        crc = (crc >>> 8) ^ table[(crc ^ buffer[i]) & 0xFF];
+    }
+    return (crc ^ -1) >>> 0;
+}
+
+function createZip(files) {
+    const zlib = require('zlib');
+    const buffers = [];
+    const localHeaders = [];
+    const centralDirectory = [];
+    let offset = 0;
+
+    for (const file of files) {
+        const nameBuf = Buffer.from(file.name, 'utf8');
+        const compressed = zlib.deflateRawSync(file.content);
+        const crc = crc32(file.content);
+
+        // Local header
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0); // signature
+        lh.writeUInt16LE(20, 4); // version needed to extract
+        lh.writeUInt16LE(0, 6); // general purpose bit
+        lh.writeUInt16LE(8, 8); // compression method (deflate)
+        lh.writeUInt16LE(0, 10); // last mod time
+        lh.writeUInt16LE(0, 12); // last mod date
+        lh.writeUInt32LE(crc, 14); // crc-32
+        lh.writeUInt32LE(compressed.length, 18); // compressed size
+        lh.writeUInt32LE(file.content.length, 22); // uncompressed size
+        lh.writeUInt16LE(nameBuf.length, 26); // file name length
+        lh.writeUInt16LE(0, 28); // extra field length
+
+        localHeaders.push(lh, nameBuf, compressed);
+        
+        // Central directory header
+        const cdh = Buffer.alloc(46);
+        cdh.writeUInt32LE(0x02014b50, 0); // signature
+        cdh.writeUInt16LE(20, 4); // version made by
+        cdh.writeUInt16LE(20, 6); // version needed
+        cdh.writeUInt16LE(0, 8); // general purpose bit
+        cdh.writeUInt16LE(8, 10); // compression method (deflate)
+        cdh.writeUInt16LE(0, 12); // last mod time
+        cdh.writeUInt16LE(0, 14); // last mod date
+        cdh.writeUInt32LE(crc, 16); // crc-32
+        cdh.writeUInt32LE(compressed.length, 20); // compressed size
+        cdh.writeUInt32LE(file.content.length, 24); // uncompressed size
+        cdh.writeUInt16LE(nameBuf.length, 28); // file name length
+        cdh.writeUInt16LE(0, 30); // extra field length
+        cdh.writeUInt16LE(0, 32); // file comment length
+        cdh.writeUInt16LE(0, 34); // disk number start
+        cdh.writeUInt16LE(0, 36); // internal file attributes
+        cdh.writeUInt32LE(0, 38); // external file attributes
+        cdh.writeUInt32LE(offset, 42); // relative offset of local header
+
+        centralDirectory.push(cdh, nameBuf);
+
+        offset += 30 + nameBuf.length + compressed.length;
+    }
+
+    const cdBuf = Buffer.concat(centralDirectory);
+    
+    // End of central directory record
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); // signature
+    eocd.writeUInt16LE(0, 4); // disk number
+    eocd.writeUInt16LE(0, 6); // disk with central dir
+    eocd.writeUInt16LE(files.length, 8); // central dir entries on disk
+    eocd.writeUInt16LE(files.length, 10); // total central dir entries
+    eocd.writeUInt32LE(cdBuf.length, 12); // central dir size
+    eocd.writeUInt32LE(offset, 16); // offset of central dir relative to start
+    eocd.writeUInt16LE(0, 20); // comment length
+
+    return Buffer.concat([...localHeaders, cdBuf, eocd]);
+}
+
 ipcMain.handle('save-ass', async (event, assContent) => {
     const outputDir = '/home/trexx/D_Drive/projects/subtitle_composer/outputvideo';
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
@@ -517,6 +603,87 @@ ipcMain.handle('save-ass', async (event, assContent) => {
     
     fs.writeFileSync(filePath, assContent);
     return filePath;
+});
+
+ipcMain.handle('export-zip', async (event, data) => {
+    const { subtitles, audioPath, videoPath, defaultFileName } = data;
+    let actualAudioPath = audioPath;
+    let isExtracted = false;
+    const tempAudioPath = path.join(app.getPath('temp'), 'temp_extracted_audio.mp3');
+
+    try {
+        // 1. Locate/Extract Audio Source
+        if (!actualAudioPath && videoPath) {
+            console.log('[ZIP Export] Video loaded without standalone audio path. Extracting audio from video:', videoPath);
+            if (!fs.existsSync(videoPath)) {
+                return { success: false, error: 'Source video file does not exist.' };
+            }
+            
+            // Extract audio stream to temporary mp3 file
+            await new Promise((resolve, reject) => {
+                const ffmpeg = spawn('ffmpeg', [
+                    '-y',
+                    '-i', videoPath,
+                    '-vn',
+                    '-acodec', 'libmp3lame',
+                    '-q:a', '2',
+                    tempAudioPath
+                ]);
+                ffmpeg.on('close', (code) => {
+                    if (code === 0) resolve();
+                    else reject(new Error(`FFmpeg exited with code ${code}`));
+                });
+                ffmpeg.on('error', (err) => reject(err));
+            });
+            
+            actualAudioPath = tempAudioPath;
+            isExtracted = true;
+        }
+
+        if (!actualAudioPath || !fs.existsSync(actualAudioPath)) {
+            return { success: false, error: 'No audio source found or media file does not exist.' };
+        }
+
+        // 2. Prompt save destination
+        const baseName = defaultFileName ? path.parse(defaultFileName).name : 'export';
+        const result = await dialog.showSaveDialog({
+            title: 'Export Audio + JSON ZIP',
+            defaultPath: defaultFileName || 'export.zip',
+            filters: [{ name: 'ZIP Archives', extensions: ['zip'] }]
+        });
+
+        if (result.canceled) {
+            if (isExtracted && fs.existsSync(tempAudioPath)) fs.unlinkSync(tempAudioPath);
+            return { success: false, error: 'Canceled' };
+        }
+
+        // 3. Compile ZIP buffer
+        const audioBuffer = fs.readFileSync(actualAudioPath);
+        const audioExt = path.extname(actualAudioPath);
+        const audioInZipName = `${baseName}${audioExt}`;
+        const jsonInZipName = `${baseName}.json`;
+
+        const zipBuffer = createZip([
+            { name: jsonInZipName, content: Buffer.from(JSON.stringify(subtitles, null, 2), 'utf8') },
+            { name: audioInZipName, content: audioBuffer }
+        ]);
+
+        // 4. Write to disk
+        fs.writeFileSync(result.filePath, zipBuffer);
+        
+        // Cleanup temp file
+        if (isExtracted && fs.existsSync(tempAudioPath)) {
+            fs.unlinkSync(tempAudioPath);
+        }
+
+        return { success: true, filePath: result.filePath };
+    } catch (e) {
+        console.error('[ZIP Export Error]', e);
+        if (isExtracted && fs.existsSync(tempAudioPath)) {
+            try { fs.unlinkSync(tempAudioPath); } catch (_) {}
+        }
+        return { success: false, error: e.message };
+    }
 });
 
 ipcMain.handle('export-video', async (event, data) => {

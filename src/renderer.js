@@ -142,6 +142,7 @@ const clearSubtitlesProjBtn = document.getElementById('clear-subtitles-btn-proj'
 const clearAudioBtn = document.getElementById('clear-audio-btn');
 const exportSrtBtn = document.getElementById('export-srt-btn');
 const exportAssBtn = document.getElementById('export-ass-btn');
+const exportZipBtn = document.getElementById('export-zip-btn');
 
 const mainVideo = document.getElementById('main-video');
 const videoContainer = document.getElementById('video-container');
@@ -432,6 +433,10 @@ const subShadowEnabled = document.getElementById('sub-shadow-enabled');
 const subWrapInput = document.getElementById('sub-wrap');
 const subWrapSlider = document.getElementById('sub-wrap-slider');
 const subCaseChips = document.getElementById('sub-case-chips');
+const subSpacingSlider = document.getElementById('sub-spacing-slider');
+const subSpacingInput = document.getElementById('sub-spacing-input');
+const subStrokeWidthSlider = document.getElementById('sub-stroke-width');
+const subStrokeWidthInput = document.getElementById('sub-stroke-width-input');
 const colorPalette = document.getElementById('color-palette');
 const sidebarResizer = document.getElementById('sidebar-resizer');
 const timelineResizer = document.getElementById('timeline-resizer');
@@ -1462,12 +1467,14 @@ function applySubStyle(el, sub, currentTime = 0) {
     el.style.textAlign = sub.textAlign || 'center';
     el.style.whiteSpace = 'pre';
     el.style.lineHeight = '1.0';
-    el.style.textRendering = 'geometricPrecision';
-
     // 3. Scaling & Font Size
     const subScale = sub.scale !== undefined ? sub.scale : 1.0;
     const finalFontSize = (sub.fontSize || 50) * subScale;
     el.style.fontSize = `${finalFontSize}px`;
+    el.style.textRendering = 'geometricPrecision';
+    const spacing = (sub.letterSpacing || 0) * subScale;
+    el.style.letterSpacing = `${spacing}px`;
+    el.style.paddingLeft = `${spacing}px`; // Compensation for trailing space to ensure true centering
     
     const hasBg = sub.backgroundColor && sub.backgroundColor !== 'transparent' && sub.backgroundColor !== 'rgba(0,0,0,0)';
     el.style.padding = hasBg ? `${4 * subScale}px` : '0';
@@ -1517,6 +1524,15 @@ function applySubStyle(el, sub, currentTime = 0) {
         el.style.textShadow = `${sx}px ${sy}px ${sB}px ${sC}`;
     } else {
         el.style.textShadow = 'none';
+    }
+
+    // 8. Stroke (Outline)
+    const strokeWidth = (sub.strokeWidth ?? 0) * subScale;
+    const strokeColor = sub.strokeColor || '#000000';
+    if (strokeWidth > 0) {
+        el.style.webkitTextStroke = `${strokeWidth}px ${strokeColor}`;
+    } else {
+        el.style.webkitTextStroke = '0px transparent';
     }
 
     // 8. Visibility Transition for JASSUB
@@ -1775,6 +1791,11 @@ function updatePreview(time, skipVideoSync = false) {
             subShadowBlur.value = activeSub.shadowBlur ?? 4;
             subShadowBlurInput.value = activeSub.shadowBlur ?? 4;
             subShadowEnabled.checked = activeSub.shadowEnabled ?? false;
+
+            subStrokeWidthSlider.value = activeSub.strokeWidth ?? 0;
+            subStrokeWidthInput.value = activeSub.strokeWidth ?? 0;
+            subSpacingSlider.value = activeSub.letterSpacing ?? 0;
+            subSpacingInput.value = activeSub.letterSpacing ?? 0;
 
             // Sync Animation Chips
             const activeEffect = activeSub.entranceEffect || 'none';
@@ -4384,6 +4405,63 @@ exportSrtBtn.addEventListener('click', async () => {
     }
 });
 
+exportAssBtn.addEventListener('click', async () => {
+    if (subtitles.length === 0) return;
+    
+    const assContent = generateAssContent();
+    const resultPath = await ipcRenderer.invoke('save-ass', assContent);
+    if (resultPath) {
+        const parts = resultPath.split('/');
+        const filename = parts.pop();
+        const folder = parts.pop();
+        showToast(`ASS saved: <b>${filename}</b> in /${folder}/`);
+    } else {
+        showToast('ASS Export Failed', 'error');
+    }
+});
+
+exportZipBtn.addEventListener('click', async () => {
+    if (subtitles.length === 0) {
+        showToast('No subtitles to export', 'error');
+        return;
+    }
+
+    // 1. Gather clean subtitles list (start, end, text)
+    const cleanSubs = subtitles.map(sub => ({
+        start: parseFloat(sub.start.toFixed(3)),
+        end: parseFloat(sub.end.toFixed(3)),
+        text: sub.text
+    }));
+
+    // 2. Determine default filename
+    let defaultFileName = 'export.zip';
+    if (currentAudioPath) {
+        const baseName = path.basename(currentAudioPath, path.extname(currentAudioPath));
+        defaultFileName = `${baseName}_export.zip`;
+    } else if (currentVideoPath) {
+        const baseName = path.basename(currentVideoPath, path.extname(currentVideoPath));
+        defaultFileName = `${baseName}_export.zip`;
+    }
+
+    showToast('Packaging ZIP...', 'info');
+
+    const result = await ipcRenderer.invoke('export-zip', {
+        subtitles: cleanSubs,
+        audioPath: currentAudioPath || null,
+        videoPath: currentVideoPath || null,
+        defaultFileName
+    });
+
+    if (result.success) {
+        const zipFileBase = result.filePath.split('/').pop();
+        showToast(`ZIP exported: <b>${zipFileBase}</b>`, 'success');
+    } else {
+        if (result.error !== 'Canceled') {
+            showToast(`ZIP Export Failed: ${result.error}`, 'error');
+        }
+    }
+});
+
 
 // Font Mapping for ASS 
 function getFontName(val) {
@@ -4430,6 +4508,7 @@ function generateAssContent(options = {}) {
         let shadowText = text; // Version for the ghost layer
 
         const subScale = (sub.scale ?? 1.0);
+        const spacing = sub.letterSpacing ?? 0;
         const baseScaleX = Math.round(subScale * 100);
         const baseScaleY = Math.round(subScale * 100);
         
@@ -4575,6 +4654,7 @@ function generateAssContent(options = {}) {
             );
 
             let ghostTags = `\\an${assAn}${shadowAnim.finalPos}\\fs${assSize}\\fscx${baseScaleX}\\fscy${baseScaleY}\\blur${(sB * subScale).toFixed(1)}\\shad0${shadowAnim.animTags}${pulseTags}`;
+            if (spacing !== 0) ghostTags += `\\fsp${spacing.toFixed(1)}`;
             ghostTags += `\\c&H${sb}${sg}${sr}&\\1a&H${assSA}&`;
             if (sub.fontOverride) ghostTags += `\\fn${getFontName(sub.fontOverride)}`;
             if (rotation) ghostTags += `\\frz${rotation}`;
@@ -4592,10 +4672,25 @@ function generateAssContent(options = {}) {
             const assA = (255 - parseInt(a || 'ff', 16)).toString(16).padStart(2, '0').toUpperCase();
             primaryTags += `\\c&H${b}${g}${r}&\\1a&H${assA}&`;
         }
+
+        // Apply User Stroke if enabled and width > 0
+        const strokeWidth = sub.strokeWidth ?? 0;
+        if (strokeWidth > 0) {
+            const sHex = sub.strokeColor || '#000000ff';
+            const sr = sHex.substring(1,3), sg = sHex.substring(3,5), sb = sHex.substring(5,7), sa = sHex.substring(7,9);
+            const assSA = (255 - parseInt(sa || 'ff', 16)).toString(16).padStart(2, '0').toUpperCase();
+            primaryTags += `\\3c&H${sb}${sg}${sr}&\\3a&H${assSA}&\\bord${(strokeWidth * subScale).toFixed(1)}`;
+        }
+
+        // Apply Letter Spacing (Tracking)
+        if (spacing !== 0) {
+            primaryTags += `\\fsp${spacing.toFixed(1)}`;
+        }
         
         if (isBgVisible) {
             const r = sub.backgroundColor.substring(1,3), g = sub.backgroundColor.substring(3,5), b = sub.backgroundColor.substring(5,7), a = sub.backgroundColor.substring(7,9);
             const assA = (255 - parseInt(a || 'ff', 16)).toString(16).padStart(2, '0').toUpperCase();
+            // Note: In ASS OpaqueBox mode (Style 3), the box uses the Outline properties
             primaryTags += `\\3c&H${b}${g}${r}&\\3a&H${assA}&\\bord${(4 * subScale).toFixed(1)}`;
         }
 
@@ -4913,7 +5008,8 @@ let isDraggingColor = false;
 // currentColorLayer already declared at top
 
 const layerTextBtn = document.getElementById('layer-primary');
-const layerBgBtn = document.getElementById('layer-outline');
+const layerStrokeBtn = document.getElementById('layer-outline'); // Repurposed
+const layerBgBtn = document.getElementById('layer-bg'); // New
 const layerShadowBtn = document.getElementById('layer-shadow');
 const layerHighlightBtn = document.getElementById('layer-highlight');
 const layerHighlightShadowBtn = document.getElementById('layer-highlight-shadow');
@@ -4921,6 +5017,11 @@ const layerCanvasBtn = document.getElementById('layer-canvas');
 
 layerTextBtn.onclick = () => {
     currentColorLayer = 'text';
+    updateLayerButtons();
+    syncPickerToActiveLayer();
+};
+layerStrokeBtn.onclick = () => {
+    currentColorLayer = 'stroke';
     updateLayerButtons();
     syncPickerToActiveLayer();
 };
@@ -4951,8 +5052,11 @@ layerCanvasBtn.onclick = () => {
 };
 
 function updateLayerButtons() {
-    [layerTextBtn, layerBgBtn, layerShadowBtn, layerHighlightBtn, layerHighlightShadowBtn, layerCanvasBtn].forEach(btn => btn.classList.remove('active'));
+    [layerTextBtn, layerStrokeBtn, layerBgBtn, layerShadowBtn, layerHighlightBtn, layerHighlightShadowBtn, layerCanvasBtn].forEach(btn => {
+        if (btn) btn.classList.remove('active');
+    });
     if (currentColorLayer === 'text') layerTextBtn.classList.add('active');
+    if (currentColorLayer === 'stroke') layerStrokeBtn.classList.add('active');
     if (currentColorLayer === 'bg') layerBgBtn.classList.add('active');
     if (currentColorLayer === 'shadow') layerShadowBtn.classList.add('active');
     if (currentColorLayer === 'highlight') layerHighlightBtn.classList.add('active');
@@ -4969,6 +5073,8 @@ function syncPickerToActiveLayer() {
     } else if (activeSub) {
         if (currentColorLayer === 'text') {
             colorPicker.color.hex8String = activeSub.color || '#000000ff';
+        } else if (currentColorLayer === 'stroke') {
+            colorPicker.color.hex8String = activeSub.strokeColor || '#000000ff';
         } else if (currentColorLayer === 'bg') {
             colorPicker.color.hex8String = activeSub.backgroundColor || '#00000000';
         } else if (currentColorLayer === 'shadow') {
@@ -5004,6 +5110,10 @@ colorPicker.on('color:change', (color) => {
 
     if (currentColorLayer === 'text') {
         subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.color = hex; });
+        updatePreview(time);
+        syncJassub();
+    } else if (currentColorLayer === 'stroke') {
+        subtitles.forEach(s => { if (targetSubIds.includes(s.id)) s.strokeColor = hex; });
         updatePreview(time);
         syncJassub();
     } else if (currentColorLayer === 'bg') {
@@ -5093,7 +5203,7 @@ function renderRecentColors() {
 }
 
 // Other Property Inputs (Batch Support)
-[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop, pulseIntensitySlider, pulseIntensityInput].forEach(input => {
+[subSizeInput, subSizeSlider, subRotationInput, subRotationSlider, subScaleSlider, subScaleInput, subWrapInput, subWrapSlider, subShadowX, subShadowXInput, subShadowY, subShadowYInput, subShadowBlur, subShadowBlurInput, subShadowEnabled, subStrokeWidthSlider, subStrokeWidthInput, subSpacingSlider, subSpacingInput, subPosXInput, subPosXSlider, subPosYInput, subPosYSlider, animDurationSlider, animDurationInput, animKaraokePop, pulseIntensitySlider, pulseIntensityInput].forEach(input => {
         input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
         const time = wavesurfer.getCurrentTime();
         const val = input.value;
@@ -5110,6 +5220,10 @@ function renderRecentColors() {
         if (input === subPosYInput) subPosYSlider.value = val;
         if (input === subScaleSlider) subScaleInput.value = val;
         if (input === subScaleInput) subScaleSlider.value = val;
+        if (input === subStrokeWidthSlider) subStrokeWidthInput.value = val;
+        if (input === subStrokeWidthInput) subStrokeWidthSlider.value = val;
+        if (input === subSpacingSlider) subSpacingInput.value = val;
+        if (input === subSpacingInput) subSpacingSlider.value = val;
 
         // 2. Route to Active Target
         // Video Target (Takes Precedence in Design Tab when selected)
@@ -5161,6 +5275,8 @@ function renderRecentColors() {
                     if (input === subPosYInput || input === subPosYSlider) sub.y = parseFloat(val) / 100;
                     if (input === subScaleInput || input === subScaleSlider) sub.scale = parseFloat(val) / 100;
                     if (input === pulseIntensityInput || input === pulseIntensitySlider) sub.pulseIntensity = parseInt(val);
+                    if (input === subStrokeWidthSlider || input === subStrokeWidthInput) sub.strokeWidth = parseFloat(val);
+                    if (input === subSpacingSlider || input === subSpacingInput) sub.letterSpacing = parseFloat(val);
                 }
             });
             updatePreview(time);
