@@ -4426,11 +4426,12 @@ exportZipBtn.addEventListener('click', async () => {
         return;
     }
 
-    // 1. Gather clean subtitles list (start, end, text)
+    // 1. Gather clean subtitles list (start, end, text, track)
     const cleanSubs = subtitles.map(sub => ({
         start: parseFloat(sub.start.toFixed(3)),
         end: parseFloat(sub.end.toFixed(3)),
-        text: sub.text
+        text: sub.text,
+        track: sub.track || 0
     }));
 
     // 2. Determine default filename
