@@ -1,0 +1,78 @@
+[understand the prject]
+[yes need to refactor this monolithic architechture, first do the small things. so that we don't break the system got it]
+-src/services/FormatUtils.js
+-src/services/ToastManager.js
+[yes smaller ones first]
+-src/services/HistoryManager.js
+[okay next Keyboard Shortcuts into a ShortcutManager]
+-src/services/ShortcutBindings.js
+-src/services/ShortcutManager.js
+[next TimelineRenderer, how many lines it is, is that too big?]
+[ProjectIOManager.js right now. okay then lets do this smaller one first. ]
+-src/services/ProjectIOManager.j
+[next what are other smaller ones like this ]
+[okay then next first lets do for Marker Management (MarkerManager.js) ]
+-src/services/MarkerManager.js
+[next Subtitle Sidebar/List Management (SidebarManager.js)]
+-src/services/SidebarManager.js
+[any other smaller ones which are less than 100 lines]
+[next ImportManager.js and AssetDropManager.js ]
+-src/services/ImportManager.js
+-src/services/AssetDropManager.js
+[next Export UI Bindings (ExportController.js) (~280 lines): Rendering progress bars and backend IPC dispatching.]
+-src/services/ExportController.js
+[next ypography/Color UI Bindings: The ~150 lines of iro.js color picker logic and typography layer management (currentColorLayer).]
+-src/services/ColorPickerManager.js
+[the colors are not working properly now. I am chaning the color but there no change showing in the preview]
+[okay next ContextMenuManager.js (~90 lines): What it does: It handles the right-click menu that pops up when you click a subtitle or audio block in the timeline (changing tracks, deleting, splitting).]
+-src/services/ContextMenuManager.js
+[okay next RenderSettingsManager.js]
+-src/services/RenderSettingsManager.js
+[other smaller ones that are left]
+[yo we still got around 5.5k lines remaining, what the major things that in it. ]
+[arere there smaller functions that we can refactor easily. and safely]
+[okay then first go with Alignment & 3x3 Grid Positioning ]
+-src/services/LayoutBindings.js
+[next History API Bindings ]
+-src/services/HistoryBindings.js
+[next Quick Scaling Presets ]
+-src/services/QuickPresetsManager.js
+[what other light ones are left out there. ]
+[first list down all then we will decide]
+[okay then lets go first with SidebarPropertyBindings.js: The massive block of event listeners for all the UI Design sliders (Position, Spacing, Stroke, Shadow) and Animation chips.]
+-src/services/SidebarPropertyBindings.js
+[somethings brokes now log.txt]
+[okay next go for JassubManager.js: The libass WebAssembly initialization and rendering synchronization.]
+-src/services/JassubManager.js
+[okay next TimelineDragMapping.js: The logic that allows dragging an asset from the OS or Library and dropping it directly onto a timeline track.]
+-src/services/TimelineDragMapping.js
+[okay next SelectionManager.js: The logic that calculates what you are looking at (getActivePrimarySub, getSidebarTargetSub, deselectAll, syncTimelineHighlights).]
+-src/services/SelectionManager.js
+[okay next CanvasManager.js: The matrix math that handles panning, zooming, and resizing the main video preview container (syncCanvasTransform, updateCanvasSize).]
+-src/services/CanvasManager.js
+[next MacroManager.js: The timeline editing utility functions (splitSelectedSegment, applyStaircaseStack, deleteSelectedSegments).]
+-src/services/MacroManager.js
+[okay next FontManager.js]
+-src/services/FontManager.js
+[okay list down easy things again]
+[okay then next TrackVisibilityManager.js]
+-src/services/TrackVisibilityManager.js
+[next ProjectAssetsManager.js ]
+-src/services/ProjectAssetsManager.js
+[next OverlayControlsManager.j]
+-src/services/OverlayControlsManager.js
+[what small thing are still there that we can refactor]
+[ okay then TimelineMath.js TimelineMath.js (Very Easy)What it is: Pure math functions: hasCollision() (checks if subtitle blocks overlap), getProjectDuration(), and getTimelineWidth().]
+-src/services/TimelineMath.js
+[next MediaManager.js (Isolates initWavesurfer(), loadMedia(), extractAudioEnvelope(), and subtitle auto-importers.)]
+-src/services/MediaManager.js
+[what small things are still left out in renderer js]
+[okay then next RenderStopwatch.js (Trivial)]
+-src/services/RenderStopwatch.js
+[next PlaybackControls.js (Easy)]
+-src/services/PlaybackControls.js
+[okay next TopMenuActions.js (Easy)]
+-src/services/TopMenuActions.js
+[next TimelineSyncManager.js (Medium) - Isolates the horizontal scrolling math and the timeline ruler calculations.]
+-src/services/TimelineSyncManager.js
+
