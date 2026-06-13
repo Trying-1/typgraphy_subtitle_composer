@@ -4,6 +4,7 @@ window.TopMenuActions = {
         this.bindAssetActions();
         this.bindSubtitleActions();
         this.bindProjectActions();
+        this.bindMarkers();
     },
 
     bindLoadAudio: function() {
@@ -133,6 +134,19 @@ window.TopMenuActions = {
                 clearSubtitlesBtn.click();
             });
         }
+
+        const importFontBtn = document.getElementById('import-font-btn');
+        if (importFontBtn) {
+            importFontBtn.addEventListener('click', async () => {
+                if (window.ipcRenderer) {
+                    const result = await window.ipcRenderer.invoke('import-fonts');
+                    if (result && result.success) {
+                        if (window.initFonts) await window.initFonts(true);
+                        if (window.showToast) window.showToast('🔡 Fonts imported successfully!');
+                    }
+                }
+            });
+        }
     },
 
     bindProjectActions: function() {
@@ -225,6 +239,31 @@ window.TopMenuActions = {
 
                     // Inform user
                     alert('New Project Initialized. Your workspace is ready for fresh assets.');
+                }
+            });
+        }
+    },
+
+    bindMarkers: function() {
+        const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
+        const clearMarkersBtn = document.getElementById('clear-markers-btn');
+        const markerLayer = document.getElementById('marker-layer');
+
+        if (toggleMarkersBtn && markerLayer) {
+            toggleMarkersBtn.addEventListener('click', () => {
+                markerLayer.classList.toggle('hidden');
+                const isHidden = markerLayer.classList.contains('hidden');
+                toggleMarkersBtn.textContent = isHidden ? 'Show Markers' : 'Hide Markers';
+                if (window.ipcRenderer) {
+                    window.ipcRenderer.invoke('save-markers-visibility', !isHidden);
+                }
+            });
+        }
+
+        if (clearMarkersBtn) {
+            clearMarkersBtn.addEventListener('click', () => {
+                if (confirm('Are you sure you want to clear all markers?')) {
+                    if (window.clearMarkers) window.clearMarkers();
                 }
             });
         }

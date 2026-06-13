@@ -1017,47 +1017,83 @@
     <script src="lib/fontPicker.js"></script>
     <script src="lib/colorPicker.js"></script>
     <script src="lib/overlayPicker.js"></script>
-    <script src="lib/overlayManager.js"></script>
+    <!-- Overlay Manager migrated to services/overlays/ -->
     <script src="lib/videoAssetManager.js"></script>
     <script src="lib/audioAssetManager.js"></script>
     <script src="lib/audioTimelineManager.js"></script>
     <script src="lib/videoTransformManager.js"></script>
     <script src="lib/audioVisualizer.js"></script>
-    <script src="services/HistoryManager.js"></script>
-    <script src="services/HistoryBindings.js"></script>
-    <script src="services/QuickPresetsManager.js"></script>
-    <script src="services/JassubManager.js"></script>
-    <script src="services/TimelineDragMapping.js"></script>
-    <script src="services/SelectionManager.js"></script>
-    <script src="services/CanvasManager.js"></script>
-    <script src="services/MacroManager.js"></script>
-    <script src="services/FontManager.js"></script>
-    <script src="services/TrackVisibilityManager.js"></script>
-    <script src="services/ProjectAssetsManager.js"></script>
-    <script src="services/OverlayControlsManager.js"></script>
-    <script src="services/TimelineMath.js"></script>
-    <script src="services/MediaManager.js"></script>
-    <script src="services/RenderStopwatch.js"></script>
-    <script src="services/PlaybackControls.js"></script>
-    <script src="services/TopMenuActions.js"></script>
-    <script src="services/TimelineSyncManager.js"></script>
-    <script src="services/SidebarPropertyBindings.js"></script>
-    <script src="services/ShortcutManager.js"></script>
-    <script src="services/ShortcutBindings.js"></script>
-    <script src="services/ProjectIOManager.js"></script>
-    <script src="services/MarkerManager.js"></script>
-    <script src="services/SidebarManager.js"></script>
-    <script src="services/ImportManager.js"></script>
-    <script src="services/AssetDropManager.js"></script>
-    <script src="services/ExportController.js"></script>
-    <script src="services/ColorPickerManager.js"></script>
-    <script src="services/ContextMenuManager.js"></script>
-    <script src="services/RenderSettingsManager.js"></script>
-    <script src="services/LayoutBindings.js"></script>
-    <script src="services/ToastManager.js"></script>
-    <script src="services/FormatUtils.js"></script>
-    <script src="services/SubtitleParser.js"></script>
-    <script src="services/ExportManager.js"></script>
+    <!-- Utils -->
+    <script src="services/utils/FormatUtils.js"></script>
+    <script src="services/utils/TimelineMath.js"></script>
+    <script src="services/utils/RenderStopwatch.js"></script>
+    
+    <!-- Core -->
+    <script src="services/core/HistoryManager.js"></script>
+    <script src="services/core/HistoryBindings.js"></script>
+    <script src="services/core/ShortcutManager.js"></script>
+    <script src="services/core/ShortcutBindings.js"></script>
+    <script src="services/core/ProjectIOManager.js"></script>
+    <script src="services/core/AppInitializer.js"></script>
+    
+    <!-- Subtitles & Overlays -->
+    <script src="services/subtitles/SubtitleParser.js"></script>
+    <script src="services/subtitles/JassubManager.js"></script>
+    <script src="services/overlays/OverlayManager.js"></script>
+    <script src="services/overlays/OverlayLibraryManager.js"></script>
+    <script src="services/overlays/OverlayTimelineRenderer.js"></script>
+    <script src="services/overlays/OverlayCanvasRenderer.js"></script>
+    <script src="services/overlays/OverlayControlsManager.js"></script>
+    <script src="services/overlays/MacroManager.js"></script>
+    <script src="services/overlays/QuickPresetsManager.js"></script>
+
+    <!-- Media & Assets -->
+    <script src="services/media/FontManager.js"></script>
+    <script src="services/media/ProjectAssetsManager.js"></script>
+    <script src="services/media/MediaPoolManager.js"></script>
+    <script src="services/media/MediaManager.js"></script>
+    <script src="services/media/ImportManager.js"></script>
+    <script src="services/media/AssetDropManager.js"></script>
+
+    <!-- UI -->
+    <script src="services/ui/ToastManager.js"></script>
+    <script src="services/ui/TopMenuActions.js"></script>
+    <script src="services/ui/SidebarManager.js"></script>
+    <script src="services/ui/SidebarTabController.js"></script>
+    <script src="services/ui/ContextMenuManager.js"></script>
+    <script src="services/ui/ColorPickerManager.js"></script>
+    <script src="services/ui/RenderSettingsManager.js"></script>
+
+    <!-- Workspace -->
+    <script src="services/workspace/SelectionManager.js"></script>
+    <script src="services/workspace/CanvasManager.js"></script>
+    <script src="services/workspace/MarkerManager.js"></script>
+    <script src="services/workspace/WorkspaceResizer.js"></script>
+    <script src="services/workspace/CanvasViewportManager.js"></script>
+    <script src="services/workspace/TransformInteractionManager.js"></script>
+    <script src="services/workspace/AudioPropertiesPanel.js"></script>
+    <script src="services/workspace/SidebarTransformBindings.js"></script>
+    <script src="services/workspace/SidebarStyleBindings.js"></script>
+    <script src="services/workspace/SidebarAnimationBindings.js"></script>
+    <script src="services/workspace/LayoutBindings.js"></script>
+
+    <!-- Timeline & Playback -->
+    <script src="services/timeline/TimelineInteractions.js"></script>
+    <script src="services/timeline/BackgroundTrackRenderer.js"></script>
+    <script src="services/timeline/VideoTrackRenderer.js"></script>
+    <script src="services/timeline/SubtitleTrackRenderer.js"></script>
+    <script src="services/timeline/TimelineDragMapping.js"></script>
+    <script src="services/timeline/TimelineSyncManager.js"></script>
+    <script src="services/timeline/TrackVisibilityManager.js"></script>
+    <script src="services/playback/PlaybackControls.js"></script>
+    <script src="services/playback/DOMSubtitleRenderer.js"></script>
+    <script src="services/playback/VideoPlaybackManager.js"></script>
+    <script src="services/playback/PlaybackSidebarSync.js"></script>
+    <script src="services/playback/PlaybackSyncEngine.js"></script>
+
+    <!-- Export -->
+    <script src="services/export/ExportManager.js"></script>
+    <script src="services/export/ExportController.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

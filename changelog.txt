@@ -1,3 +1,4 @@
+========git-branch-version22===========
 [understand the prject]
 [yes need to refactor this monolithic architechture, first do the small things. so that we don't break the system got it]
 -src/services/FormatUtils.js
@@ -76,3 +77,53 @@
 [next TimelineSyncManager.js (Medium) - Isolates the horizontal scrolling math and the timeline ruler calculations.]
 -src/services/TimelineSyncManager.js
 
+========git-branch-version23===========
+[okay still it has 2950 lines, what are we still missing. that can refactored]
+[we break them into small and refactor them right instead of doing in one time, so avoid breaking]
+-src/services/WorkspaceInteractionManager.js
+[no its not working as it should]
+[okay that done. next we still got 2.4k lines]
+[any other small things that we can refactor before these big ones]
+-src/services/SidebarTabController.js
+-src/services/AudioPropertiesPanel.js
+-src/services/ExportController.js
+
+[now explain the two remaining big ones]
+[okay lets first work with The Timeline Track Rendering Engine (~1,000 lines), create new folder for this and we will refactor it in there in small files as well, so to avoid breaking of the system. understood]
+-src/services/timeline/BackgroundTrackRenderer.js
+-src/services/timeline/SubtitleTrackRenderer.js
+-src/services/timeline/TimelineInteractions.js
+-src/services/timeline/VideoTrackRenderer.js
+
+[okay lets go for in similar way create new folder and we will refactor it in there in small files as well, so to avoid breaking of the system. understood]
+-src/services/playback/PlaybackSyncEngine.js
+[good, now whats still remaining in renderer js?]
+[Extract the Application Bootstrapper (Config Load) into a src/services/AppInitializer.js]
+-src/services/AppInitializer.js
+[Extract the Media Pool UI into a MediaPoolManager.js]
+-src/services/MediaPoolManager.js
+[Consolidate the Overlay Keyframe buttons back into the existing OverlayControlsManager.js]
+-src/services/OverlayControlsManager.js
+[ok, now we need to organize this service files into  proper project structure]
+[okay, now which file has more line of code]
+[Split src/lib/overlayManager.js into modular OverlayManager components]
+-src/services/overlays/OverlayManager.js
+-src/services/overlays/OverlayLibraryManager.js
+-src/services/overlays/OverlayTimelineRenderer.js
+-src/services/overlays/OverlayCanvasRenderer.js
+
+[Split WorkspaceInteractionManager.js into domains]
+-src/services/workspace/WorkspaceResizer.js
+-src/services/workspace/CanvasViewportManager.js
+-src/services/workspace/TransformInteractionManager.js
+
+[Split SidebarPropertyBindings.js into domains]
+-src/services/workspace/SidebarTransformBindings.js
+-src/services/workspace/SidebarStyleBindings.js
+-src/services/workspace/SidebarAnimationBindings.js
+
+[Split PlaybackSyncEngine.js into decoupled components]
+-src/services/playback/DOMSubtitleRenderer.js
+-src/services/playback/VideoPlaybackManager.js
+-src/services/playback/PlaybackSidebarSync.js
+-src/services/playback/PlaybackSyncEngine.js (Reduced to Orchestrator)

@@ -35,6 +35,60 @@ window.OverlayControlsManager = {
                 if (window.OverlayManager) window.OverlayManager.addSelectedToTimeline();
             };
         }
+
+        // Manual Keyframe Button
+        const addKfBtn = document.getElementById('overlay-add-keyframe-btn');
+        if (addKfBtn) {
+            addKfBtn.onclick = () => {
+                if (window.OverlayManager && window.OverlayManager.selectedId) {
+                    window.OverlayManager.addKeyframeAtCurrentTime(window.OverlayManager.selectedId);
+                }
+            };
+        }
+
+        // Clear Keyframes Button
+        const clearKfBtn = document.getElementById('overlay-clear-keyframes-btn');
+        if (clearKfBtn) {
+            clearKfBtn.onclick = () => {
+                if (window.OverlayManager && window.OverlayManager.selectedId) {
+                    if (confirm('Are you sure you want to remove ALL keyframes for this overlay?')) {
+                        window.OverlayManager.clearKeyframes(window.OverlayManager.selectedId);
+                    }
+                }
+            };
+        }
+
+        // Animation Presets
+        document.querySelectorAll('.ov-anim-btn').forEach(btn => {
+            btn.onclick = (e) => {
+                const animType = e.currentTarget.dataset.anim;
+                
+                // Visual Highlight
+                document.querySelectorAll('.ov-anim-btn').forEach(b => b.classList.remove('active'));
+                e.currentTarget.classList.add('active');
+
+                if (window.OverlayManager && window.OverlayManager.selectedId) {
+                    const ov = window.OverlayManager.overlays.find(o => o.id === window.OverlayManager.selectedId);
+                    if (ov && window.OverlayAnimationLibrary) {
+                        const durInput = document.getElementById('ov-anim-duration');
+                        const duration = parseFloat(durInput?.value) || 0.5;
+                        const bounceToggle = document.getElementById('ov-anim-bounce');
+                        const bounce = bounceToggle ? bounceToggle.checked : false;
+                        
+                        // ❗ Critical: Commit static staged overrides (from dragging) so animation keyframes use correctly tuned base values
+                        window.OverlayManager.commitStaging(ov.id); 
+                        window.OverlayAnimationLibrary.apply(ov, animType, duration, bounce);
+                        
+                        // Refresh view
+                        window.OverlayManager.renderTimeline();
+                        window.OverlayManager.renderCanvas(window.OverlayManager.currentTime);
+                        window.OverlayManager._save();
+                        
+                        if (typeof window.showToast === 'function') window.showToast(`🎬 Animation applied: ${animType}`);
+                    }
+                }
+            };
+        });
         
         if (window.OverlayManager) {
             // Link selection events

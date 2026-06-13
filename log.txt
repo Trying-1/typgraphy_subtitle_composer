@@ -1,0 +1,40 @@
+Uncaught (in promise) TypeError: Cannot set properties of undefined (setting 'innerHTML')
+    at Object.render (SubtitleTrackRenderer.js:4:40)
+    at Object.loadMedia (MediaManager.js:220:48)
+    at HTMLDocument.<anonymous> (renderer.js:907:41)
+MediaManager.js:307 [DEBUG] Auto-import skipped: This JSON is already the active subtitle file.
+node:electron/js2c/renderer_init:2 Electron Security Warning (Disabled webSecurity) This renderer process has "webSecurity" disabled. This
+  exposes users of this app to severe security risks.
+
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged.
+(anonymous) @ node:electron/js2c/renderer_init:2
+node:electron/js2c/renderer_init:2 Electron Security Warning (allowRunningInsecureContent) This renderer process has "allowRunningInsecureContent"
+  enabled. This exposes users of this app to severe security risks.
+
+  
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged.
+(anonymous) @ node:electron/js2c/renderer_init:2
+node:electron/js2c/renderer_init:2 Electron Security Warning (Insecure Content-Security-Policy) This renderer process has either no Content Security
+  Policy set or a policy with "unsafe-eval" enabled. This exposes users of
+  this app to unnecessary security risks.
+
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged.
+warnAboutInsecureCSP @ node:electron/js2c/renderer_init:2
+SubtitleTrackRenderer.js:4 Uncaught (in promise) TypeError: Cannot set properties of undefined (setting 'innerHTML')
+    at Object.render (SubtitleTrackRenderer.js:4:40)
+    at MediaManager.js:72:52
+    at /home/trexx/projects/subtitle_composer/node_modules/wavesurfer.js/dist/wavesurfer.cjs:1:970
+    at Set.forEach (<anonymous>)
+    at P.emit (/home/trexx/projects/subtitle_composer/node_modules/wavesurfer.js/dist/wavesurfer.cjs:1:958)
+    at P.<anonymous> (/home/trexx/projects/subtitle_composer/node_modules/wavesurfer.js/dist/wavesurfer.cjs:1:37513)
+    at Generator.next (<anonymous>)
+    at o (/home/trexx/projects/subtitle_composer/node_modules/wavesurfer.js/dist/wavesurfer.cjs:1:253)

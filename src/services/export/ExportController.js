@@ -8,9 +8,11 @@ window.ExportController = {
         const renderModal = document.getElementById('render-modal');
         const renderStatus = document.getElementById('render-status');
         const renderProgressBar = document.getElementById('render-progress-bar');
-        const renderPercentage = document.getElementById('render-percentage');
         const renderDetail = document.getElementById('render-detail');
+        const renderTimeStat = document.getElementById('render-time-stat');
         const aspectRatioSelector = document.getElementById('aspect-ratio-selector');
+        
+        this.bindIPCListeners(renderProgressBar, renderPercentage, renderTimeStat, renderStatus, renderDetail);
 
         if (exportSrtBtn) {
             exportSrtBtn.addEventListener('click', async () => {
@@ -327,6 +329,24 @@ window.ExportController = {
 
                 if (renderModal) renderModal.classList.add('hidden');
                 if (renderDetail) renderDetail.style.color = '';
+            });
+        }
+    },
+
+    bindIPCListeners: function(renderProgressBar, renderPercentage, renderTimeStat, renderStatus, renderDetail) {
+        if (window.ipcRenderer) {
+            window.ipcRenderer.on('render-progress', (event, timeStr) => {
+                if (!window.FormatUtils || !window.wavesurfer) return;
+                const elapsed = window.FormatUtils.parseTimeStr(timeStr);
+                const total = window.wavesurfer.getDuration();
+                if (total > 0) {
+                    const percent = Math.min(100, Math.round((elapsed / total) * 100));
+                    if (renderProgressBar) renderProgressBar.style.width = `${percent}%`;
+                    if (renderPercentage) renderPercentage.textContent = `${percent}%`;
+                    if (renderTimeStat) renderTimeStat.textContent = `${timeStr} / ${window.FormatUtils.formatTime(total)}`;
+                    if (renderStatus) renderStatus.textContent = 'Rendering...';
+                    if (renderDetail) renderDetail.textContent = 'Processing frame data and applying typography filters.';
+                }
             });
         }
     }
