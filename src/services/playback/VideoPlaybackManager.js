@@ -80,7 +80,15 @@ window.VideoPlaybackManager = {
     },
 
     syncBackgrounds: function(time) {
-        let activeBG = window.backgrounds ? window.backgrounds.find(bg => time >= bg.start && time <= bg.end) : null;
+        let activeBG = null;
+        if (window.backgrounds && window.backgrounds.length > 0) {
+            const activeBGs = window.backgrounds.filter(bg => time >= bg.start && time <= bg.end);
+            if (activeBGs.length > 0) {
+                // If multiple backgrounds overlap, pick the most specific one (shortest duration)
+                activeBGs.sort((a, b) => (a.end - a.start) - (b.end - b.start));
+                activeBG = activeBGs[0];
+            }
+        }
         
         if (!activeBG && window.draggingAssetPath) {
              activeBG = { path: window.draggingAssetPath, x: 50, y: 50 };
@@ -147,7 +155,14 @@ window.VideoPlaybackManager = {
     syncStatus: function(time) {
         const assetStatusEl = document.getElementById('asset-status');
         if (assetStatusEl) {
-            const activeBG = window.backgrounds ? window.backgrounds.find(bg => time >= bg.start && time <= bg.end) : null;
+            let activeBG = null;
+            if (window.backgrounds && window.backgrounds.length > 0) {
+                const activeBGs = window.backgrounds.filter(bg => time >= bg.start && time <= bg.end);
+                if (activeBGs.length > 0) {
+                    activeBGs.sort((a, b) => (a.end - a.start) - (b.end - b.start));
+                    activeBG = activeBGs[0];
+                }
+            }
             
             document.querySelectorAll('.asset-preview').forEach(p => p.classList.remove('active-on-timeline'));
             

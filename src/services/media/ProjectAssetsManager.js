@@ -14,7 +14,7 @@ window.ProjectAssetsManager = {
     },
 
     initDOM: function() {
-        const assetReplaceSegmentBtn = document.getElementById('replace-segment-btn');
+        const assetReplaceSegmentBtn = document.getElementById('asset-replace-segment-btn');
         if (assetReplaceSegmentBtn) {
             assetReplaceSegmentBtn.addEventListener('click', window.replaceCurrentSegment);
         }
@@ -215,21 +215,21 @@ window.ProjectAssetsManager = {
     },
 
     renderProjectAssets: function() {
-        const assetsList = document.getElementById('assets-list');
+        const imageAssetsList = document.getElementById('image-assets-list');
+        const colorAssetsList = document.getElementById('color-assets-list');
         const assetStatusEl = document.getElementById('asset-status');
-        if (!assetsList) {
-            console.error('assetsList (assets-list) element not found!');
-            return;
-        }
-        console.log('Rendering project assets. Current count:', projectAssets.length);
-        assetsList.innerHTML = '';
+        
+        if (imageAssetsList) imageAssetsList.innerHTML = '';
+        if (colorAssetsList) colorAssetsList.innerHTML = '';
         
         projectAssets.forEach(path => {
             const div = document.createElement('div');
             div.className = 'asset-preview';
             
             let fileName = '';
-            if (path.startsWith('color:')) {
+            const isColor = path.startsWith('color:');
+            
+            if (isColor) {
                 const hex = path.split(':')[1];
                 div.style.backgroundColor = hex;
                 fileName = `Solid Color (${hex})`;
@@ -257,6 +257,7 @@ window.ProjectAssetsManager = {
             div.onclick = () => {
                 console.log('Asset selected:', fileName);
                 selectedAssetPath = path;
+                window.selectedAssetPath = path;
                 selectedVideoAssetPath = null;
                 
                 if (window.VideoAssetManager) {
@@ -268,12 +269,16 @@ window.ProjectAssetsManager = {
                 div.classList.add('selected');
                 
                 if (assetStatusEl) {
-                    assetStatusEl.textContent = `Selected Image: ${fileName.substring(0, 15)}...`;
+                    assetStatusEl.textContent = `Selected ${isColor ? 'Color' : 'Image'}: ${fileName.substring(0, 15)}...`;
                     assetStatusEl.style.opacity = '1';
                 }
             };
             
-            assetsList.appendChild(div);
+            if (isColor && colorAssetsList) {
+                colorAssetsList.appendChild(div);
+            } else if (!isColor && imageAssetsList) {
+                imageAssetsList.appendChild(div);
+            }
         });
     },
 

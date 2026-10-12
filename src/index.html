@@ -39,6 +39,33 @@
                             <button class="design-subtab-btn active" data-design-tab="design-transform">Transform</button>
                             <button class="design-subtab-btn" data-design-tab="design-color">Color</button>
                             <button class="design-subtab-btn" data-design-tab="design-font">Font</button>
+                            <button class="design-subtab-btn" data-design-tab="design-layout">Layout</button>
+                        </div>
+
+                        <div id="design-layout" class="design-subtab-panel">
+                            <div class="control-group">
+                                <label style="margin-bottom: 12px; display: block;">Preset Layouts</label>
+                                <div id="kinetic-layouts-grid" class="kinetic-layouts-grid" style="grid-template-columns: repeat(3, 1fr); max-height: 300px; overflow-y: auto; padding-right: 4px;">
+                                    <div class="layout-card layout-btn" data-layout="hero"><span>Hero</span></div>
+                                    <div class="layout-card layout-btn" data-layout="bento"><span>Bento</span></div>
+                                    <div class="layout-card layout-btn" data-layout="masonry"><span>Masonry</span></div>
+                                    <div class="layout-card layout-btn" data-layout="circle"><span>Circle</span></div>
+                                    <div class="layout-card layout-btn" data-layout="collage"><span>Collage</span></div>
+                                    <div class="layout-card layout-btn" data-layout="column"><span>Column</span></div>
+                                    <div class="layout-card layout-btn" data-layout="diagonal"><span>Diagonal</span></div>
+                                    <div class="layout-card layout-btn" data-layout="explosion"><span>Explosion</span></div>
+                                    <div class="layout-card layout-btn" data-layout="grid"><span>Grid</span></div>
+                                    <div class="layout-card layout-btn" data-layout="perspective"><span>Perspective</span></div>
+                                    <div class="layout-card layout-btn" data-layout="random"><span>Random</span></div>
+                                    <div class="layout-card layout-btn" data-layout="spiral"><span>Spiral</span></div>
+                                    <div class="layout-card layout-btn" data-layout="staggered"><span>Staggered</span></div>
+                                    <div class="layout-card layout-btn" data-layout="stairs"><span>Stairs</span></div>
+                                    <div class="layout-card layout-btn" data-layout="target"><span>Target</span></div>
+                                    <div class="layout-card layout-btn" data-layout="wave"><span>Wave</span></div>
+                                    <div class="layout-card layout-btn" data-layout="vertical-stack"><span>Stack</span></div>
+                                </div>
+                                <span class="property-hint" style="font-size: 0.75rem; color: #888; display: block; margin-top: 12px;">Select overlapping segments to apply</span>
+                            </div>
                         </div>
 
                         <!-- Subtab 1: Transform -->
@@ -487,15 +514,24 @@
                 <div id="resources-tab" class="tab-panel">
                     <div class="resources-panel">
                         <!-- Section 1: Library Switcher -->
-                        <div class="segmented-control-premium">
+                        <div class="segmented-control-premium" style="flex-wrap: wrap;">
                             <button id="res-tab-images" class="segment-btn active" onclick="switchResourceSubtab('images')">
-                                🖼️ Images
+                                Images
+                            </button>
+                            <button id="res-tab-colors" class="segment-btn" onclick="switchResourceSubtab('colors')">
+                                Colors
                             </button>
                             <button id="res-tab-videos" class="segment-btn" onclick="switchResourceSubtab('videos')">
-                                🎬 Videos
+                                Videos
+                            </button>
+                            <button id="res-tab-sfx" class="segment-btn" onclick="switchResourceSubtab('sfx')">
+                                SFX
                             </button>
                             <button id="res-tab-music" class="segment-btn" onclick="switchResourceSubtab('music')">
-                                🎵 Music/SFX
+                                Musics
+                            </button>
+                            <button id="res-tab-palettes" class="segment-btn" onclick="switchResourceSubtab('palettes')">
+                                Palettes
                             </button>
                         </div>
                         
@@ -503,7 +539,7 @@
                         <div class="asset-actions-bar">
                             <div style="display: flex; gap: 8px;">
                                 <button id="media-pool-import-btn" class="btn-premium emerald">
-                                    <span>📥</span> Import
+                                    <span>📥</span> Import Image
                                 </button>
                                 <div id="image-color-import" style="position:relative;">
                                     <button class="btn-premium outline" style="width: 40px; padding: 6px;">🎨</button>
@@ -517,8 +553,14 @@
 
                         <!-- Section 3: Media Grids -->
                         <div id="subtab-images" class="resource-subtab-panel visible">
-                            <div id="assets-list" class="assets-grid-premium luxe-scrollbar">
-                                <!-- Populated by renderer.js -->
+                            <div id="image-assets-list" class="assets-grid-premium luxe-scrollbar" style="margin-bottom: 16px;">
+                                <!-- Populated by ProjectAssetsManager.js -->
+                            </div>
+                        </div>
+                        
+                        <div id="subtab-colors" class="resource-subtab-panel">
+                            <div id="color-assets-list" class="assets-grid-premium luxe-scrollbar" style="margin-bottom: 16px;">
+                                <!-- Populated by ProjectAssetsManager.js -->
                             </div>
                         </div>
                         
@@ -528,9 +570,21 @@
                             </div>
                         </div>
                         
+                        <div id="subtab-sfx" class="resource-subtab-panel">
+                            <div id="sfx-assets-list" class="audio-assets-list luxe-scrollbar">
+                                <!-- Populated by sfxAssetManager.js -->
+                            </div>
+                        </div>
+                        
                         <div id="subtab-music" class="resource-subtab-panel">
                             <div id="music-assets-list" class="audio-assets-list luxe-scrollbar">
                                 <!-- Populated by audioAssetManager.js -->
+                            </div>
+                        </div>
+
+                        <div id="subtab-palettes" class="resource-subtab-panel">
+                            <div id="palettes-assets-list" class="assets-grid-premium luxe-scrollbar" style="grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));">
+                                <!-- Palettes dynamically populated -->
                             </div>
                         </div>
 
@@ -544,15 +598,15 @@
                                     <label>Default Duration (s)</label>
                                     <input type="number" id="asset-default-dur" value="3.0" step="0.1" min="0.1">
                                 </div>
-                                <div class="btn-group-grid">
-                                    <button id="asset-add-playhead-btn" class="btn-premium indigo full-width">
-                                        <span>➕</span> Add to Playhead
+                                <div style="display: flex; gap: 6px; width: 100%;">
+                                    <button id="asset-add-playhead-btn" class="btn-premium indigo" style="flex: 1; padding: 6px 4px; font-size: 10px; white-space: normal; line-height: 1.2; text-align: center;" title="Add to Playhead">
+                                        Add to<br>Playhead
                                     </button>
-                                    <button id="asset-replace-segment-btn" class="btn-premium luxury full-width" title="Replace selected timeline segment with selected library asset">
-                                        <span>🔄</span> Replace Segment
+                                    <button id="asset-replace-segment-btn" class="btn-premium luxury" style="flex: 1; padding: 6px 4px; font-size: 10px; white-space: normal; line-height: 1.2; text-align: center;" title="Replace selected timeline segment with selected library asset">
+                                        Replace<br>Segment
                                     </button>
-                                    <button id="asset-fill-timeline-btn" class="btn-premium outline full-width" title="Fill entire project timeline with selected asset">
-                                        <span>↔️</span> Fill Entire Project
+                                    <button id="asset-fill-timeline-btn" class="btn-premium outline" style="flex: 1; padding: 6px 4px; font-size: 10px; white-space: normal; line-height: 1.2; text-align: center;" title="Fill entire project timeline with selected asset">
+                                        Fill<br>Timeline
                                     </button>
                                 </div>
                                 <div id="asset-selection-status" style="font-size: 10px; color: #888; text-align: center; font-style: italic;">
@@ -579,13 +633,13 @@
                                 </div>
                                 <div class="control-group">
                                     <label>Timing Scope</label>
-                                    <div class="size-inputs-row">
-                                        <div style="flex:1">
-                                            <span class="help-text-mini">Start (s)</span>
+                                    <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 5px;">
+                                        <div class="input-with-label">
+                                            <label style="color: #888; font-size: 10px;">Start Time (s)</label>
                                             <input type="number" id="audio-prop-start" step="0.1" min="0">
                                         </div>
-                                        <div style="flex:1">
-                                            <span class="help-text-mini">End (s)</span>
+                                        <div class="input-with-label">
+                                            <label style="color: #888; font-size: 10px;">End Time (s)</label>
                                             <input type="number" id="audio-prop-end" step="0.1" min="0">
                                         </div>
                                     </div>
@@ -846,6 +900,7 @@
             <div id="timeline-container">
                 <!-- Scrollable wrapper for all timeline elements to keep them in sync -->
                 <div id="timeline-scroll-wrapper" class="timeline-scroll-wrapper">
+                    <div id="global-playhead" class="global-playhead"></div>
                     <div id="timeline-ruler" class="timeline-ruler">
                         <!-- Timestamps will be rendered here -->
                     </div>
@@ -1018,8 +1073,10 @@
     <script src="lib/colorPicker.js"></script>
     <script src="lib/overlayPicker.js"></script>
     <!-- Overlay Manager migrated to services/overlays/ -->
-    <script src="lib/videoAssetManager.js"></script>
+    <!-- Managers -->
+    <script src="lib/sfxAssetManager.js"></script>
     <script src="lib/audioAssetManager.js"></script>
+    <script src="lib/videoAssetManager.js"></script>
     <script src="lib/audioTimelineManager.js"></script>
     <script src="lib/videoTransformManager.js"></script>
     <script src="lib/audioVisualizer.js"></script>
@@ -1051,6 +1108,7 @@
     <script src="services/media/FontManager.js"></script>
     <script src="services/media/ProjectAssetsManager.js"></script>
     <script src="services/media/MediaPoolManager.js"></script>
+    <script src="services/media/PaletteManager.js"></script>
     <script src="services/media/MediaManager.js"></script>
     <script src="services/media/ImportManager.js"></script>
     <script src="services/media/AssetDropManager.js"></script>
@@ -1070,6 +1128,28 @@
     <script src="services/workspace/MarkerManager.js"></script>
     <script src="services/workspace/WorkspaceResizer.js"></script>
     <script src="services/workspace/CanvasViewportManager.js"></script>
+
+    <!-- Kinetic Layouts -->
+    <script src="services/kinetic_layouts/LayoutCore.js"></script>
+    <script src="services/kinetic_layouts/HeroLayout.js"></script>
+    <script src="services/kinetic_layouts/BentoLayout.js"></script>
+    <script src="services/kinetic_layouts/MasonryLayout.js"></script>
+    <script src="services/kinetic_layouts/CircleLayout.js"></script>
+    <script src="services/kinetic_layouts/CollageLayout.js"></script>
+    <script src="services/kinetic_layouts/ColumnLayout.js"></script>
+    <script src="services/kinetic_layouts/DiagonalLayout.js"></script>
+    <script src="services/kinetic_layouts/ExplosionLayout.js"></script>
+    <script src="services/kinetic_layouts/GridLayout.js"></script>
+    <script src="services/kinetic_layouts/PerspectiveLayout.js"></script>
+    <script src="services/kinetic_layouts/RandomLayout.js"></script>
+    <script src="services/kinetic_layouts/SpiralLayout.js"></script>
+    <script src="services/kinetic_layouts/StaggeredLayout.js"></script>
+    <script src="services/kinetic_layouts/StairsLayout.js"></script>
+    <script src="services/kinetic_layouts/TargetLayout.js"></script>
+    <script src="services/kinetic_layouts/WaveLayout.js"></script>
+    
+    <script src="services/workspace/KineticLayoutManager.js"></script>
+    <script src="services/workspace/WorkspaceInteractionManager.js"></script>
     <script src="services/workspace/TransformInteractionManager.js"></script>
     <script src="services/workspace/AudioPropertiesPanel.js"></script>
     <script src="services/workspace/SidebarTransformBindings.js"></script>

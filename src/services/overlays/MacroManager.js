@@ -14,7 +14,7 @@ window.MacroManager = {
             if (seg) {
                 if (time > seg.start + 0.1 && time < seg.end - 0.1) {
                     const newSeg = JSON.parse(JSON.stringify(seg));
-                    newSeg.id = Date.now() + Math.random();
+                    newSeg.id = crypto.randomUUID();
                     newSeg.start = time;
                     
                     seg.end = time;
@@ -46,7 +46,7 @@ window.MacroManager = {
             if (sub) {
                 if (time > sub.start + 0.1 && time < sub.end - 0.1) {
                     const newSub = JSON.parse(JSON.stringify(sub));
-                    newSub.id = Date.now() + Math.random();
+                    newSub.id = crypto.randomUUID();
                     newSub.start = time;
                     
                     sub.end = time;

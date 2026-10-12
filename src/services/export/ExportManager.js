@@ -16,7 +16,6 @@ window.ExportManager = {
 
     getFontName: function(val) {
         if (!val || val === 'system-ui') return 'Arial';
-        console.log(`[DEBUG] Font Mapping: "${val}"`);
         return val;
     },
 

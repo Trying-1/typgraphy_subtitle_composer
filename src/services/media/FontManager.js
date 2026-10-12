@@ -74,12 +74,8 @@ window.FontManager = {
 
             if (!cachedFonts) return;
 
-            // Sort: Favorites first, then alphabetical
+            // Sort: Alphabetical
             const sortedFonts = [...cachedFonts].sort((a, b) => {
-                const aFav = cachedFavorites.includes(a.name);
-                const bFav = cachedFavorites.includes(b.name);
-                if (aFav && !bFav) return -1;
-                if (!aFav && bFav) return 1;
                 return a.name.localeCompare(b.name);
             });
 
@@ -96,27 +92,6 @@ window.FontManager = {
                     chip.textContent = f.name;
                     chip.style.fontFamily = f.name;
 
-                    const favBtn = document.createElement('span');
-                    favBtn.className = 'font-favorite-toggle';
-                    const isFav = cachedFavorites.includes(f.name);
-                    if (isFav) favBtn.classList.add('active');
-                    
-                    favBtn.onclick = (e) => {
-                        e.stopPropagation();
-                        if (cachedFavorites.includes(f.name)) {
-                            cachedFavorites = cachedFavorites.filter(name => name !== f.name);
-                        } else {
-                            cachedFavorites.push(f.name);
-                        }
-                        // Optimistic update
-                        this.renderFontChips();
-                        // Background sync
-                        if (typeof window.ipcRenderer !== 'undefined') {
-                            window.ipcRenderer.invoke('save-favorite-fonts', cachedFavorites);
-                        }
-                    };
-
-                    chip.appendChild(favBtn);
                     selector.appendChild(chip);
                 }
             });

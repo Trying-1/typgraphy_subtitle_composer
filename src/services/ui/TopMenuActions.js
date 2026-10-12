@@ -30,7 +30,8 @@ window.TopMenuActions = {
                 if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
                     selectedVideoAssetPath = window.VideoAssetManager.selectedPath;
                 }
-                const selectedAudioPath = window.AudioAssetManager ? window.AudioAssetManager.selectedPath : null;
+                const selectedAudioPath = (window.AudioAssetManager ? window.AudioAssetManager.selectedPath : null) || 
+                                          (window.SfxAssetManager ? window.SfxAssetManager.selectedPath : null);
                 const playheadTime = window.wavesurfer ? window.wavesurfer.getCurrentTime() : 0;
                 
                 if (selectedAudioPath) {
@@ -51,9 +52,9 @@ window.TopMenuActions = {
             });
         }
 
-        const assetFillBtn = document.getElementById('asset-fill-btn');
+        const assetFillBtn = document.getElementById('asset-fill-timeline-btn');
         if (assetFillBtn) {
-            assetFillBtn.addEventListener('click', () => {
+            assetFillBtn.addEventListener('click', async () => {
                 let selectedVideoAssetPath = null;
                 if (window.VideoAssetManager && window.VideoAssetManager.selectedPath) {
                     selectedVideoAssetPath = window.VideoAssetManager.selectedPath;
@@ -65,27 +66,69 @@ window.TopMenuActions = {
                     return;
                 }
                 const duration = window.getProjectDuration ? window.getProjectDuration() : 0;
-                if (!duration) return;
+                if (!duration) {
+                    if (window.showToast) window.showToast('Project duration is 0. Please load audio or video first.');
+                    return;
+                }
                 
                 const typeLabel = selectedVideoAssetPath ? 'video' : 'image';
                 if (confirm(`Fill the entire project timeline with the selected ${typeLabel}? (This will clear existing track data)`)) {
+                    if (window.pushToHistory) window.pushToHistory();
                     if (selectedVideoAssetPath) {
-                        window.videoSegments = [{
-                            id: Date.now(),
-                            start: 0,
-                            end: duration,
-                            path: selectedVideoAssetPath,
-                            x: 50, y: 50, scale: 1.0, rotation: 0
-                        }];
+                        let vW = 1920, vH = 1080, vDur = duration;
+                        try {
+                            const vProbe = document.createElement('video');
+                            vProbe.src = `file://${path}`;
+                            await new Promise((res) => {
+                                vProbe.onloadedmetadata = () => { 
+                                    vW = vProbe.videoWidth; 
+                                    vH = vProbe.videoHeight; 
+                                    if (vProbe.duration && isFinite(vProbe.duration)) {
+                                        vDur = vProbe.duration;
+                                    }
+                                    res(); 
+                                };
+                                vProbe.onerror = res;
+                                setTimeout(res, 2000);
+                            });
+                        } catch(e) {}
+                        
+                        window.videoSegments = [];
+                        let currentTime = 0;
+                        // Minimum viable duration failsafe to prevent infinite loops
+                        const safeDur = Math.max(vDur, 0.1); 
+                        
+                        while (currentTime < duration) {
+                            const segEnd = Math.min(currentTime + safeDur, duration);
+                            window.videoSegments.push({
+                                id: Date.now() + Math.random(),
+                                start: currentTime,
+                                end: segEnd,
+                                path: selectedVideoAssetPath,
+                                width: vW, height: vH,
+                                x: 50, y: 50, scale: 1.0, rotation: 0, track: 0
+                            });
+                            currentTime += safeDur;
+                        }
+                        window.isVideo = true;
                         if (window.renderVideoTrack) window.renderVideoTrack();
                         if (window.ipcRenderer) window.ipcRenderer.invoke('save-video-segments', window.videoSegments);
                     } else {
+                        let iW = 1920, iH = 1080;
+                        if (!path.startsWith('color:')) {
+                            const img = new Image();
+                            img.src = `file://${path}`;
+                            await new Promise(r => { img.onload = r; img.onerror = r; });
+                            iW = img.naturalWidth || 1920;
+                            iH = img.naturalHeight || 1080;
+                        }
                         window.backgrounds = [{
                             id: Date.now(),
                             start: 0,
                             end: duration,
                             path: window.selectedAssetPath,
-                            x: 50, y: 50
+                            width: iW, height: iH,
+                            x: 50, y: 50, scale: 1.0, rotation: 0
                         }];
                         if (window.renderBackgroundTrack) window.renderBackgroundTrack();
                         if (window.ipcRenderer) window.ipcRenderer.invoke('save-backgrounds', window.backgrounds);
@@ -200,6 +243,7 @@ window.TopMenuActions = {
                     // Reset Managers
                     if (window.AudioTimelineManager) window.AudioTimelineManager.load([]);
                     if (window.AudioAssetManager) window.AudioAssetManager.load([]);
+                    if (window.SfxAssetManager) window.SfxAssetManager.load([]);
                     if (window.VideoAssetManager) window.VideoAssetManager.load([]);
                     if (window.OverlayManager) window.OverlayManager.load([]);
                     
@@ -232,6 +276,7 @@ window.TopMenuActions = {
                         window.ipcRenderer.invoke('save-video-segments', []);
                         window.ipcRenderer.invoke('save-audio-segments', []);
                         window.ipcRenderer.invoke('save-audio-assets', []);
+                        window.ipcRenderer.invoke('save-sfx-assets', []);
                         window.ipcRenderer.invoke('save-video-assets', []);
                         window.ipcRenderer.invoke('save-mg-overlays', []); // Clear persistent overlays
                         window.ipcRenderer.invoke('save-project-paths', { video: null, audio: null, subtitles: null });

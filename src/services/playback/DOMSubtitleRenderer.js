@@ -84,10 +84,18 @@ window.DOMSubtitleRenderer = {
             if (isSelected) {
                 el.style.color = 'transparent'; 
                 el.style.textShadow = 'none';   
+                el.style.webkitTextStroke = '0px transparent';
                 el.style.outline = '1.5px solid #ffcc00';
                 el.style.outlineOffset = '2px';
                 el.style.backgroundColor = 'rgba(255, 204, 0, 0.1)';
                 el.style.borderRadius = '2px';
+                
+                Array.from(el.querySelectorAll('*')).forEach(child => {
+                    child.style.setProperty('color', 'transparent', 'important');
+                    child.style.setProperty('-webkit-text-stroke', '0px transparent', 'important');
+                    child.style.setProperty('text-shadow', 'none', 'important');
+                    child.style.setProperty('background', 'transparent', 'important');
+                });
             } else {
                 el.style.outline = 'none';
                 el.style.backgroundColor = 'transparent';

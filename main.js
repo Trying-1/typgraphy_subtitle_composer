@@ -27,11 +27,6 @@ async function saveConfig(data) {
 
             const newConfig = { ...currentConfig, ...data };
             
-            // Logging for mgOverlays debugging
-            if (data.mgOverlays) {
-                console.log(`[Persistence] Saving ${data.mgOverlays.length} overlays to mgOverlays key`);
-            }
-
             fs.writeFileSync(tempPath, JSON.stringify(newConfig, null, 2));
             fs.renameSync(tempPath, configPath);
         } catch (e) {
@@ -253,6 +248,29 @@ ipcMain.handle('scan-overlays', async () => {
     }
 });
 
+ipcMain.handle('get-default-assets', async (event, subfolder) => {
+    const targetDir = getAssetsPath(subfolder);
+    if (!fs.existsSync(targetDir)) return [];
+    
+    const files = fs.readdirSync(targetDir);
+    const result = [];
+    for (const f of files) {
+        if (!f.startsWith('.')) {
+            const full = path.join(targetDir, f);
+            if (fs.statSync(full).isFile()) result.push(full);
+        }
+    }
+    return result;
+});
+
+ipcMain.handle('get-palettes-data', async (event) => {
+    const palettePath = getAssetsPath('palettes/palette.typopalette');
+    if (fs.existsSync(palettePath)) {
+        return fs.readFileSync(palettePath, 'utf-8');
+    }
+    return null;
+});
+
 let fontCache = null;
 
 ipcMain.handle('get-assets-fonts', async (event, forceRefresh = false) => {
@@ -371,6 +389,10 @@ ipcMain.handle('save-video-assets', async (event, assets) => {
 
 ipcMain.handle('save-audio-assets', async (event, assets) => {
     saveConfig({ audioAssets: assets });
+});
+
+ipcMain.handle('save-sfx-assets', async (event, assets) => {
+    saveConfig({ sfxAssets: assets });
 });
 
 ipcMain.handle('save-audio-segments', async (event, segments) => {

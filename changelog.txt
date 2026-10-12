@@ -127,3 +127,25 @@
 -src/services/playback/VideoPlaybackManager.js
 -src/services/playback/PlaybackSidebarSync.js
 -src/services/playback/PlaybackSyncEngine.js (Reduced to Orchestrator)
+
+========git-branch-version24===========
+[okay next we need add and improve features, first of all lets update the resources subtab, I new tabs for background, sfx, musics, understood]
+[good but there are UI alignment issue, so it doesn't look good ]
+[keep the 'add to playhead, replace segment, fill entire timeline' button small and keep them in one row]
+[remove icon and use full text button with new line if necessary]
+[keep the background image and video in separate tab]
+[fill timeline is not working for background]
+[use seprate tab for the background image and background color as well]
+[for the app ui lets use KleeOne fonts assets/KleeOne-SemiBold.ttf]
+[good next for the font chips remove the radio dot, and instead use chip color for showing the active font got it]
+[chip card has unecessary padding]
+[assets/backgrounds, assets/music, assets/sfx use this by default ]
+[in the background if there are video files then show them in the video section got it]
+[show them is same aspect ratio got it]
+[good next if a background video duration is shorted then the timeline and fill timeline mode is done, the loop the video to fill the timeline got it]
+[show the playhead lne till the bottom of timeline, got it]
+[okay next I need a new feature/service for color palette assets/palettes/palette.typopalette, use see this file, it hold color for the background, main text, sub main, and normal text. data we can use that understood, so can we add it, I used in my mobile app, so wanted to implement here as well]
+[to apply this, suppose we selected a segment or multple segment and then we apply the palette then background color, and text color to applied for that duration got it. ]
+[color palette is not being applied, even though the toast notification say its applied, but its not ]
+[good but when switching between palettes, only the text colors are changing not the background colors]
+[a critical bug that I am selecting a segment a another is simulataneous getting selected, its like twin entaglement, I selected a segment number 22, then segment number 8 got auto selected and focused]

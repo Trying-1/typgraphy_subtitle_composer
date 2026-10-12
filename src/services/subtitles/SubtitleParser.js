@@ -14,7 +14,7 @@ window.SubtitleParser = {
                     const start = this.srtTimeToSeconds(match[1]);
                     const end = this.srtTimeToSeconds(match[2]);
                     subs.push({ 
-                        id: Date.now() + Math.random(), 
+                        id: crypto.randomUUID(), 
                         start, end, 
                         text: textLines,
                         color: '#000000ff',
@@ -68,7 +68,7 @@ window.SubtitleParser = {
                     
                     // Base metadata
                     const subObj = {
-                        id: Date.now() + Math.random(),
+                        id: crypto.randomUUID(),
                         start: this.assTimeToSeconds(startStr),
                         end: this.assTimeToSeconds(endStr),
                         text: rawText.replace(/\{.*?\}/g, '').replace(/\\N/g, '\n'),

@@ -130,6 +130,19 @@ window.TimelineSyncManager = {
         if (totalDurationEl && window.FormatUtils && window.getProjectDuration) {
             totalDurationEl.textContent = window.FormatUtils.formatTime(window.getProjectDuration());
         }
+
+        const globalPlayhead = document.getElementById('global-playhead');
+        if (globalPlayhead && window.getProjectDuration && window.getTimelineWidth) {
+            const duration = window.getProjectDuration();
+            const width = window.getTimelineWidth();
+            if (duration > 0) {
+                globalPlayhead.style.display = 'block';
+                const px = (time / duration) * width;
+                globalPlayhead.style.left = `${px}px`;
+            } else {
+                globalPlayhead.style.display = 'none';
+            }
+        }
         
         if (window.updatePreview) {
             window.updatePreview(time);

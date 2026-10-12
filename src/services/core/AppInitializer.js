@@ -17,24 +17,30 @@ window.AppInitializer = {
                 
                 if (window.currentVideoPath && window.loadMedia) await window.loadMedia(window.currentVideoPath, true);
                 if (window.currentAudioPath && window.loadMedia) await window.loadMedia(window.currentAudioPath, false);
-                
-                if (config.videoAssets && window.VideoAssetManager) {
-                    window.VideoAssetManager.load(config.videoAssets);
-                }
-                
+
                 if (window.updateProjectFilesUI) window.updateProjectFilesUI();
             } else if (config.lastFile && window.loadMedia) {
                 // Legacy fallback
                 await window.loadMedia(config.lastFile, true);
             }
             if (config.subtitles) {
-                window.subtitles = config.subtitles.map(s => ({ 
-                    ...s, 
-                    track: s.track ?? 0,
-                    originalStart: s.originalStart !== undefined ? s.originalStart : s.start,
-                    originalEnd: s.originalEnd !== undefined ? s.originalEnd : s.end,
-                    originalTrack: s.originalTrack !== undefined ? s.originalTrack : (s.track ?? 0)
-                }));
+                const seenIds = new Set();
+                window.subtitles = config.subtitles.map(s => {
+                    let finalId = s.id;
+                    if (!finalId || seenIds.has(finalId)) {
+                        finalId = crypto.randomUUID();
+                    }
+                    seenIds.add(finalId);
+                    
+                    return {
+                        ...s, 
+                        id: finalId,
+                        track: s.track ?? 0,
+                        originalStart: s.originalStart !== undefined ? s.originalStart : s.start,
+                        originalEnd: s.originalEnd !== undefined ? s.originalEnd : s.end,
+                        originalTrack: s.originalTrack !== undefined ? s.originalTrack : (s.track ?? 0)
+                    };
+                });
                 if (window.renderSubtitleList) window.renderSubtitleList();
                 if (window.renderSubtitleTrack) window.renderSubtitleTrack();
             }
@@ -55,8 +61,25 @@ window.AppInitializer = {
                 const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
                 if (toggleMarkersBtn) toggleMarkersBtn.textContent = 'Hide Markers';
             }
-            if (config.projectAssets) {
-                window.projectAssets = config.projectAssets;
+            let defaultBgRaw = await window.ipcRenderer.invoke('get-default-assets', 'backgrounds') || [];
+            let defaultBg = [];
+            let defaultVideos = [];
+            const videoExts = ['.mp4', '.webm', '.mov', '.avi', '.mkv'];
+            
+            defaultBgRaw.forEach(f => {
+                if (videoExts.some(ext => f.toLowerCase().endsWith(ext))) {
+                    defaultVideos.push(f);
+                } else {
+                    defaultBg.push(f);
+                }
+            });
+
+            let savedBg = config.projectAssets || [];
+            window.projectAssets = Array.from(new Set([...defaultBg, ...savedBg]));
+
+            let savedVideos = config.videoAssets || [];
+            if (window.VideoAssetManager) {
+                window.VideoAssetManager.load(Array.from(new Set([...defaultVideos, ...savedVideos])));
             }
             
             // Unconditional initialization of UI controls
@@ -70,8 +93,17 @@ window.AppInitializer = {
             if (config.backgrounds) {
                 window.backgrounds = config.backgrounds;
             }
-            if (config.audioAssets && window.AudioAssetManager) {
-                window.AudioAssetManager.load(config.audioAssets);
+            
+            let defaultMusic = await window.ipcRenderer.invoke('get-default-assets', 'music') || [];
+            let savedMusic = config.audioAssets || [];
+            if (window.AudioAssetManager) {
+                window.AudioAssetManager.load(Array.from(new Set([...defaultMusic, ...savedMusic])));
+            }
+            
+            let defaultSfx = await window.ipcRenderer.invoke('get-default-assets', 'sfx') || [];
+            let savedSfx = config.sfxAssets || [];
+            if (window.SfxAssetManager) {
+                window.SfxAssetManager.load(Array.from(new Set([...defaultSfx, ...savedSfx])));
             }
             if (config.audioSegments && window.AudioTimelineManager) {
                 window.AudioTimelineManager.load(config.audioSegments);
